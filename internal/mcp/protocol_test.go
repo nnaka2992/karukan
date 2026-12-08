@@ -16,22 +16,36 @@ import (
 	"github.com/nnaka2992/karukan/internal/api"
 )
 
-// readNames are the read tools, in the order a client is given them: by
-// name, as the SDK lists a server's tools.
-var readNames = []string{
-	"get_content_schema", "get_documents", "get_global_wip", "get_project", "get_task", "get_workflow", "list_task_records", "list_tasks",
-}
+// The tools, in the order a client is given them: by name, as the SDK
+// lists a server's tools. /mcp has them all, /mcp/readonly the reads.
+var (
+	toolNames = []string{
+		"apply_changes", "attach_workflow_documents", "create_project", "create_workflow",
+		"get_content_schema", "get_documents", "get_global_wip", "get_project", "get_task", "get_workflow", "list_task_records", "list_tasks",
+		"register_content_schema", "register_workflow_version", "set_wip_limit",
+	}
+	readNames = []string{
+		"get_content_schema", "get_documents", "get_global_wip", "get_project", "get_task", "get_workflow", "list_task_records", "list_tasks",
+	}
+)
 
-// Each endpoint lists the read tools, in a fixed order, each with a title,
-// its four annotations as a read's, a description and both schemas. The
-// server tells its name, the instructions, and that it has tools, whose
-// list does not change: no notifications, so no subscription.
-func TestTheToolsAreTheReads(t *testing.T) {
+// /mcp lists every tool and /mcp/readonly the reads, in a fixed order, each
+// with a title, its four annotations, a description and both schemas. The
+// server tells its name, its instructions (on writes too, at /mcp), and
+// that it has tools, whose list does not change: no notifications, so no
+// subscription.
+func TestTheTools(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	for _, path := range []string{fullPath, readOnlyPath} {
-		cs := e.session(t, path, nil)
-		isKarukan(t, cs)
+	for _, c := range []struct {
+		path, instructions string
+		names              []string
+	}{
+		{fullPath, instructions + writeInstructions, toolNames},
+		{readOnlyPath, instructions, readNames},
+	} {
+		cs := e.session(t, c.path, nil)
+		isKarukan(t, cs, c.instructions)
 		list, err := cs.ListTools(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -39,10 +53,10 @@ func TestTheToolsAreTheReads(t *testing.T) {
 		var names []string
 		for _, tool := range list.Tools {
 			names = append(names, tool.Name)
-			isRead(t, tool)
+			isTool(t, tool, slices.Contains(readNames, tool.Name))
 		}
-		if !slices.Equal(names, readNames) || list.NextCursor != "" {
-			t.Fatalf("%s lists %v", path, names)
+		if !slices.Equal(names, c.names) || list.NextCursor != "" {
+			t.Fatalf("%s lists %v", c.path, names)
 		}
 	}
 }
@@ -50,7 +64,7 @@ func TestTheToolsAreTheReads(t *testing.T) {
 // isKarukan checks what the server told cs: the protocol of 2026-07-28,
 // its name and instructions, and only tools, with no notifications of
 // their list.
-func isKarukan(t *testing.T, cs *sdk.ClientSession) {
+func isKarukan(t *testing.T, cs *sdk.ClientSession, instructions string) {
 	t.Helper()
 	init := cs.InitializeResult()
 	if init.ProtocolVersion != "2026-07-28" || init.ServerInfo.Name != "karukan" || init.ServerInfo.Version != serverVersion ||
@@ -59,18 +73,41 @@ func isKarukan(t *testing.T, cs *sdk.ClientSession) {
 	}
 }
 
-// isRead checks that tool is described as a read: a title, a description,
-// both schemas, and the four annotations of a tool that only reads
-// karukan.
-func isRead(t *testing.T, tool *sdk.Tool) {
+// isTool checks that tool is described as a read, or as a write: a title,
+// a description, both schemas, and the four annotations of a tool that
+// reaches karukan alone, changes nothing it wrote, and answers a call made
+// again (a write's, with its key) as it did the first.
+func isTool(t *testing.T, tool *sdk.Tool, read bool) {
 	t.Helper()
 	a := tool.Annotations
 	if tool.Title == "" || tool.Description == "" || tool.InputSchema == nil || tool.OutputSchema == nil || a == nil {
 		t.Fatalf("%s: %+v", tool.Name, tool)
 	}
-	if a.Title != tool.Title || !a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint || !a.IdempotentHint ||
+	if a.Title != tool.Title || a.ReadOnlyHint != read || a.DestructiveHint == nil || *a.DestructiveHint || !a.IdempotentHint ||
 		a.OpenWorldHint == nil || *a.OpenWorldHint {
 		t.Fatalf("%s: %+v", tool.Name, a)
+	}
+}
+
+// /mcp/readonly has no tool that writes: a call of one is an error, and
+// the API is not sent it.
+func TestReadOnlyHasNoWrites(t *testing.T) {
+	t.Parallel()
+	api := &sink{}
+	server := httptest.NewServer(Mount(api))
+	t.Cleanup(server.Close)
+	cs := connect(t, server.URL+readOnlyPath, nil)
+	for _, name := range toolNames {
+		if slices.Contains(readNames, name) {
+			continue
+		}
+		_, err := cs.CallTool(t.Context(), &sdk.CallToolParams{Name: name, Arguments: args{keyArgument: "k", "max_wip": 1}})
+		if err == nil || !strings.Contains(err.Error(), `unknown tool "`+name+`"`) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if sent := api.sent(); len(sent) != 0 {
+		t.Fatalf("the API was sent %v", sent)
 	}
 }
 

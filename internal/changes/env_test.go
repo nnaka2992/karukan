@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -190,6 +191,11 @@ func read(t tb, r call.Response) outcome {
 	}
 	if err != nil {
 		t.Fatalf("%d %s: %v", r.Status, r.Body, err)
+	}
+	// A problem of an op names it in its detail too, as its first words:
+	// a client that shows only the code and the detail still shows it.
+	if op := o.problem.Op; op != nil && !strings.HasPrefix(o.problem.Detail, "op "+strconv.Itoa(*op)+": ") {
+		t.Fatalf("%d %s: the detail does not name op %d", r.Status, r.Body, *op)
 	}
 	return o
 }

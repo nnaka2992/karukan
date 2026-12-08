@@ -83,6 +83,7 @@ func TestAChangeIsCheckedFirst(t *testing.T) {
 	e := newEnv(t)
 	f := e.changeFixture(t)
 	create := `{"op": "create_task", "ref": "t1", "version": "` + f.version + `", "documents": ["d1"]}`
+	plain := `{"op": "create_task", "ref": "t1", "version": "` + f.version + `"}`
 	doc := func(schema, content string) string {
 		return `{"ref": "d1", "schema_id": "` + schema + `", "content": ` + content + `}`
 	}
@@ -102,6 +103,10 @@ func TestAChangeIsCheckedFirst(t *testing.T) {
 			`, {"op": "open_wait", "task": "t1", "documents": ["d1"]}]}`, 400, "DOCUMENT_TARGET_MISMATCH", 0},
 		{f.path(), `{"documents": [` + doc(newKey(), `{"goal": "x"}`) + `], "operations": [` + create + `]}`, 404, "SCHEMA_NOT_FOUND", -1},
 		{f.path(), `{"operations": [{"op": "create_task", "ref": "t1", "version": "` + newKey() + `"}]}`, 404, "VERSION_NOT_FOUND", 0},
+		{f.path(), `{"operations": [` + plain + `, {"op": "open_wait", "task": "` + newKey() + `"}]}`, 404, "TASK_NOT_FOUND", 1},
+		{f.path(), `{"operations": [` + plain + `, {"op": "close_wait", "task": "t1", "wait": "` + newKey() + `"}]}`, 404, "WAIT_NOT_FOUND", 1},
+		{f.path(), `{"documents": [` + doc(f.wait, `{"goal": "x"}`) + `], "operations": [` + plain +
+			`, {"op": "attach_documents", "target": {"kind": "wait", "id": "` + newKey() + `"}, "documents": ["d1"]}]}`, 404, "RECORD_NOT_FOUND", 1},
 		{"/projects/" + newKey() + "/changes", `{"operations": [{"op": "create_task", "ref": "t1", "version": "` + f.version + `"}]}`, 404, "PROJECT_NOT_FOUND", -1},
 	} {
 		typ := map[int]string{400: "invalid-request", 404: "not-found"}[c.status]

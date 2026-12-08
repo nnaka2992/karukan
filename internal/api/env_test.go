@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -183,6 +184,11 @@ func (r result) refused(t *testing.T, status int, typ, code string) {
 	// ASCII.
 	if strings.ContainsFunc(r.body, func(c rune) bool { return c > unicode.MaxASCII }) {
 		t.Fatalf("%d %s is not ASCII", r.status, r.body)
+	}
+	// A problem of an op names it first in its detail too, for the clients
+	// that show only the code and the detail.
+	if op, ok := p["op"].(float64); ok && !strings.HasPrefix(p["detail"].(string), fmt.Sprintf("op %d: ", int(op))) {
+		t.Fatalf("%d %s: the detail does not name op %v", r.status, r.body, op)
 	}
 }
 

@@ -7,6 +7,8 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY main.go ./
+# The API's specification, which the MCP tools read their schemas from.
+COPY api/ api/
 COPY internal/ internal/
 RUN go build -trimpath -buildvcs=false -ldflags=-buildid= -o /out/karukan .
 

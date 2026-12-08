@@ -1,6 +1,7 @@
 // Package mcp serves karukan to AI agents over the Model Context Protocol:
-// tools at /mcp, and the read tools alone at /mcp/readonly, on the API's own
-// listener (so the same TLS and client certificates), beside the API.
+// tools that read and tools that write at /mcp, and the read tools alone at
+// /mcp/readonly, on the API's own listener (so the same TLS and client
+// certificates), beside the API.
 //
 // It is built on the protocol of 2026-07-28 and also answers the clients of
 // 2025-11-25 and earlier, which begin with initialize. It keeps no sessions
@@ -50,10 +51,18 @@ const instructions = `karukan checks every change to a kanban board against work
 	`A list gives one page at a time, oldest first. ` +
 	`A result with next_page_token has more: send it as page_token for the next page.`
 
+// writeInstructions follow instructions at /mcp, which has the tools that
+// write.
+const writeInstructions = ` A write checks the rules on its whole batch: if any rule fails, it writes nothing, ` +
+	`and its error lists every violation. ` +
+	`Every write takes idempotency_key: make a new random UUID for each new write, ` +
+	`and send the same key with the same arguments to retry a write safely. ` +
+	`Writes too name states by id; only the new states of a version being registered take refs.`
+
 // Mount is api with the MCP endpoints beside it: /mcp and /mcp/readonly
 // are answered here, every other path by api, untouched.
 func Mount(api http.Handler) http.Handler {
-	return mount(api, readTools(), readTools())
+	return mount(api, append(readTools(), writeTools()...), readTools())
 }
 
 // mount serves tools at /mcp and readTools at /mcp/readonly, whose calls
@@ -61,8 +70,8 @@ func Mount(api http.Handler) http.Handler {
 // paths exactly: a ServeMux in front of api would redirect paths it cleans,
 // which api answers as problems.
 func mount(api http.Handler, tools, readTools []tool) http.Handler {
-	full := endpoint(api, tools)
-	readonly := endpoint(readOnly(api), readTools)
+	full := endpoint(api, instructions+writeInstructions, tools)
+	readonly := endpoint(readOnly(api), instructions, readTools)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case fullPath:
@@ -75,9 +84,9 @@ func mount(api http.Handler, tools, readTools []tool) http.Handler {
 	})
 }
 
-// endpoint is an MCP server of tools, whose calls go to api: stateless,
-// with the body bounded (maxBody), and refusing (403) every request with an
-// Origin header.
+// endpoint is an MCP server of tools, whose calls go to api, with
+// instructions: stateless, with the body bounded (maxBody), and refusing
+// (403) every request with an Origin header.
 //
 // The protocol requires a server to check Origin, so that a web page cannot
 // reach it through the browser of someone who can. karukan's MCP clients
@@ -93,7 +102,7 @@ func mount(api http.Handler, tools, readTools []tool) http.Handler {
 // (PropagateRequestCancellation); for the clients before, the request's
 // context goes to the tool as a value (requestKey), and add ends the call
 // with it.
-func endpoint(api http.Handler, tools []tool) http.Handler {
+func endpoint(api http.Handler, instructions string, tools []tool) http.Handler {
 	server := sdk.NewServer(&sdk.Implementation{Name: "karukan", Title: "karukan", Version: serverVersion}, &sdk.ServerOptions{
 		Instructions: instructions,
 		// Tools only, without notifications of changes to their list: the

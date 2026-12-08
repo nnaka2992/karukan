@@ -767,6 +767,10 @@ components:
                 prefixItems:
                   - {$ref: "#/components/schemas/StateKey"}
                   - {$ref: "#/components/schemas/StateKey"}
+                # With maxItems 2, no item is past prefixItems: items adds
+                # nothing but a schema for every item, which some clients
+                # require of an array.
+                items: {$ref: "#/components/schemas/StateKey"}
                 minItems: 2
                 maxItems: 2
             - {type: "null"}

@@ -2,4 +2,6 @@
 !go.mod
 !go.sum
 !main.go
+!api/openapi.go
+!api/openapi.yaml
 !internal/
