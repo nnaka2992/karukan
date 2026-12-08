@@ -2,6 +2,8 @@
 
 karukan is a workflow-rule engine for kanban boards, with an HTTP JSON API and its records in PostgreSQL. It checks every change to a board against the workflow that you define. It refuses a change that breaks a rule, lists every violation, and writes nothing.
 
+![Claude Code asks karukan to finish a release, is refused because a task it depends on is not done, finishes that task first, and finishes the release](docs/demo/mcp.gif)
+
 ## Features
 
 - Versioned workflows: states, transitions, finished and blocked states, conditions, WIP states.
@@ -51,9 +53,7 @@ claude mcp add --transport http karukan http://127.0.0.1:8080/mcp
 
 For an agent that should only read, use `/mcp/readonly` instead, which has only the tools that read.
 
-![Claude Code asks karukan to finish a release, is refused because a task it depends on is not done, finishes that task first, and finishes the release](docs/demo/mcp.gif)
-
-[docs/demo](docs/demo) has the script that seeds this board and the VHS tape that records it.
+[docs/demo](docs/demo) has the script that seeds the board of the demo above, and the VHS tape that records it.
 
 ## Documentation
 
