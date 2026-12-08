@@ -40,6 +40,10 @@ const (
 // use.
 const maxBody = api.MaxBody + 64<<10
 
+// MaxBody is maxBody, for the stdio relay (internal/relay), which refuses a
+// longer message before sending it.
+const MaxBody = maxBody
+
 // instructions tell an agent what karukan is and how its tools name things.
 const instructions = `karukan checks every change to a kanban board against workflows that its users define and version. ` +
 	`A workflow has versions; a version has states, the transitions between them and its rules. ` +
