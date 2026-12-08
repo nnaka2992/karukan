@@ -81,17 +81,17 @@ func New(cfg Config, log *slog.Logger) (*Relay, error) {
 // nil; it fails only when in cannot be read.
 func (r *Relay) Run(ctx context.Context, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
-	p := &pipe{Relay: r, out: out, underway: map[string]context.CancelFunc{}}
+	p := &pipe{Relay: r, out: out, underway: map[string]context.CancelFunc{}, tools: map[string][]binding{}}
 	defer p.wg.Wait()
 	defer cancel()
 	messages := input{bufio.NewReaderSize(in, 64<<10)}
 	for {
-		raw, id, err := messages.next()
+		raw, ids, err := messages.next()
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if errors.Is(err, errTooLong) {
-			p.tooLong(id)
+			p.tooLong(ids)
 			continue
 		}
 		if err != nil {
@@ -104,7 +104,7 @@ func (r *Relay) Run(ctx context.Context, in io.Reader, out io.Writer) error {
 }
 
 // pipe is a run of a relay: what it writes to, the protocol version of
-// the conversation, and the requests under way.
+// the conversation, the requests under way, and the tools it knows.
 type pipe struct {
 	*Relay
 	wg sync.WaitGroup
@@ -118,12 +118,16 @@ type pipe struct {
 	version string
 	// underway cancels each request under way, by its key (idKey).
 	underway map[string]context.CancelFunc
+	// tools are the bindings (x-mcp-header) of each valid tool the server
+	// listed, by name.
+	tools map[string][]binding
 }
 
 // dispatch sends raw, a message from the client, in a goroutine of its own.
 // Its protocol version is decided here, in the order the messages came.
-// notifications/cancelled also cancels the request it names, so that the
-// server ends the call (in HTTP, a request is cancelled by closing it).
+// notifications/cancelled, alone or in a batch, also cancels the request it
+// names, so that the server ends the call (in HTTP, a request is cancelled
+// by closing it).
 func (p *pipe) dispatch(ctx context.Context, raw []byte) {
 	m, err := parse(raw)
 	if err != nil {
@@ -131,7 +135,9 @@ func (p *pipe) dispatch(ctx context.Context, raw []byte) {
 		return
 	}
 	h := header(m, p.versionOf(m))
-	p.cancel(m.cancels)
+	for _, key := range m.cancels {
+		p.cancel(key)
+	}
 	ctx, stop := p.track(ctx, m.ids)
 	p.wg.Go(func() {
 		defer stop()
@@ -195,11 +201,14 @@ func (p *pipe) cancel(key string) {
 // ctx ended, as when the client cancelled the request or went away, it
 // writes nothing.
 func (p *pipe) send(ctx context.Context, raw []byte, m message, h http.Header) {
+	if m.method == "tools/call" && h.Get("MCP-Protocol-Version") >= modern {
+		p.mirror(ctx, h, m)
+	}
 	waiting := map[string]bool{}
 	for _, id := range m.ids {
 		waiting[idKey(id)] = true
 	}
-	err := p.exchange(ctx, raw, m, h, waiting)
+	err := p.exchange(ctx, raw, h, waiting, p.toClient(m, h))
 	if ctx.Err() != nil {
 		return
 	}
@@ -217,8 +226,36 @@ func (p *pipe) send(ctx context.Context, raw []byte, m message, h http.Header) {
 	}
 }
 
-// exchange posts raw and relays the answer.
-func (p *pipe) exchange(ctx context.Context, raw []byte, m message, h http.Header, waiting map[string]bool) error {
+// toClient is where the answer to m, sent with h, goes: to the client. The
+// answer to initialize sets the protocol version of the messages after it,
+// before the client can read it and send them. A tools/list result of
+// 2026-07-28 teaches the relay the tools' bindings, and loses its invalid
+// tools.
+func (p *pipe) toClient(m message, h http.Header) func(answer) {
+	modernList := m.method == "tools/list" && h.Get("MCP-Protocol-Version") >= modern
+	return func(a answer) {
+		if m.method == "initialize" {
+			p.learnVersion(a)
+		}
+		if modernList {
+			a.line = p.learnTools(a.line)
+		}
+		p.write(a.line)
+	}
+}
+
+// learnVersion sets the protocol version that a, initialize's answer, chose.
+func (p *pipe) learnVersion(a answer) {
+	for _, r := range a.responses {
+		if r.version != "" {
+			p.setVersion(r.version)
+		}
+	}
+}
+
+// exchange posts raw, with header h, and hands each message of the answer
+// to deliver.
+func (p *pipe) exchange(ctx context.Context, raw []byte, h http.Header, waiting map[string]bool, deliver func(answer)) error {
 	// Never fails: the URL was checked by Load.
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.url, bytes.NewReader(raw))
 	req.Header = h
@@ -227,14 +264,17 @@ func (p *pipe) exchange(ctx context.Context, raw []byte, m message, h http.Heade
 		return errors.New(describe(err))
 	}
 	defer func() { _ = res.Body.Close() }()
-	return p.relayAnswer(res, m, waiting)
+	return relayAnswer(res, waiting, deliver)
 }
 
-// tooLong answers a message longer than maxMessage, which is not sent, when
-// it gave its id.
-func (p *pipe) tooLong(id json.RawMessage) {
+// tooLong answers a message longer than maxMessage, which is not sent: each
+// request whose id it found, or else, with the id null, the message.
+func (p *pipe) tooLong(ids []json.RawMessage) {
 	p.log.Warn("a message from the client is too long to send", "most", maxMessage)
-	if id != nil {
+	if len(ids) == 0 {
+		ids = []json.RawMessage{json.RawMessage("null")}
+	}
+	for _, id := range ids {
 		p.write(errorAnswer(id, codeTooLong, fmt.Sprintf("%v: it has more than %d bytes, the most karukan takes", errTooLong, maxMessage)))
 	}
 }

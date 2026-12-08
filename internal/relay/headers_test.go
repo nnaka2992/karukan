@@ -98,7 +98,8 @@ const meta = `"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
 // A notification of 2026-07-28 carries the version of the request before
 // it, and its method; a name that a header cannot hold as it is travels in
 // Base64. The SDK's server of v1.8.0 does not decode it, and refuses the
-// call in JSON-RPC, which the relay relays.
+// call in JSON-RPC, which the relay relays. The server had not listed that
+// tool, so the relay asked it for its tools first, for their annotations.
 func TestTheHeadersOfModernMessages(t *testing.T) {
 	t.Parallel()
 	url, rec := newStub(t)
@@ -115,6 +116,7 @@ func TestTheHeadersOfModernMessages(t *testing.T) {
 	want := []seen{
 		{modern, "tools/list", "", 0},
 		{modern, "notifications/cancelled", "", 0},
+		{modern, "tools/list", "", 0},
 		{modern, "tools/call", "=?base64?IGVjaG/DqQ==?=", 0},
 	}
 	if seen := rec.take(); !slices.Equal(seen, want) {

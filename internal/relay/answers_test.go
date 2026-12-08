@@ -82,6 +82,13 @@ func TestAnswersAreRelayed(t *testing.T) {
 	if got := c.readLine(t); got != most+"\n" {
 		t.Fatalf("relayed %d bytes", len(got))
 	}
+	// So is an event whose data, its lines together, are as long as the most.
+	head := `{"jsonrpc":"2.0","id":1,"result":{"x":"` + strings.Repeat("x", maxAnswer-len(`{"jsonrpc":"2.0","id":1,"result":{"x":""`)-len("\n}}")) + `"`
+	c = answering(t, with(http.StatusOK, "text/event-stream", "data: "+head+"\ndata: }}\n\n"))
+	c.send(t, toolsList)
+	if got := c.readLine(t); got != head+"}}\n" {
+		t.Fatalf("relayed %d bytes", len(got))
+	}
 	c = answering(t, with(http.StatusOK, "text/event-stream", "data: {\"jsonrpc\": \"2.0\", \"id\": 2, \"result\": {}}\n\ndata: {}"))
 	c.send(t, toolsList)
 	if got := c.readLine(t); got != `{"jsonrpc":"2.0","id":2,"result":{}}`+"\n" {
@@ -95,7 +102,7 @@ func TestAnswersAreRelayed(t *testing.T) {
 // that is, is relayed.
 func TestAnswersThatAreNotOne(t *testing.T) {
 	t.Parallel()
-	notJSON := "the server's answer is not JSON"
+	notJSON, notRPC := "the server's answer is not JSON", "the server's answer is not a JSON-RPC message"
 	for _, c := range []struct {
 		answer http.HandlerFunc
 		want   string
@@ -108,7 +115,18 @@ func TestAnswersThatAreNotOne(t *testing.T) {
 		{with(http.StatusMultipleChoices, "text/event-stream", "data: {\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {}}\n\n"),
 			"HTTP 300 Multiple Choices: data: {\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {}}"},
 		{with(http.StatusBadGateway, "text/plain", strings.Repeat(" ", maxAnswer+1)), "the server's answer has more than 16777216 bytes"},
-		{with(http.StatusOK, "text/event-stream", "data: "+strings.Repeat("x", maxAnswer)+"\n\n"), "the server sent an event of more than 16777216 bytes"},
+		{with(http.StatusOK, "text/event-stream", "data: "+strings.Repeat("x", maxAnswer+1)+"\n\n"), "the server sent an event of more than 16777216 bytes"},
+		{with(http.StatusOK, "text/event-stream", "data: "+strings.Repeat("x", maxAnswer+10)+"\n\n"), "the server sent an event of more than 16777216 bytes"},
+		// The most is for the event's data, its lines together.
+		{with(http.StatusOK, "text/event-stream", "data: "+strings.Repeat("x", maxAnswer/2)+"\ndata: "+strings.Repeat("x", maxAnswer/2)+"\n\n"),
+			"the server sent an event of more than 16777216 bytes"},
+		// Nothing but JSON-RPC messages reaches the client.
+		{with(http.StatusOK, "application/json", `"hello"`), notRPC},
+		{with(http.StatusOK, "application/json", `{"id": 1, "result": {}}`), notRPC},
+		{with(http.StatusOK, "application/json", `{"jsonrpc": "1.0", "id": 1, "result": {}}`), notRPC},
+		{with(http.StatusOK, "application/json", `[]`), notRPC},
+		{with(http.StatusOK, "application/json", `[{"jsonrpc": "2.0", "id": 1, "result": {}}, 5]`), notRPC},
+		{with(http.StatusOK, "text/event-stream", "data: 5\n\n"), notRPC},
 		{with(http.StatusOK, "text/plain", "ok"), "HTTP 200 OK, with neither JSON nor an event stream"},
 		{with(http.StatusAccepted, "", ""), "HTTP 202 Accepted, with neither JSON nor an event stream"},
 		{with(http.StatusBadGateway, "", ""), "HTTP 502 Bad Gateway"},
@@ -202,8 +220,14 @@ func TestATooLongMessage(t *testing.T) {
 	want := "the message is too long: it has more than 1114112 bytes, the most karukan takes"
 	isError(t, c.ask(t, `{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "x", "arguments": {"x": "`+long+`"}}}`), 7.0, codeTooLong, want)
 	isError(t, c.ask(t, `{"method": "tools/call", "params": {"arguments": {"id": 1, "x": ["`+long+`", {}]}}, "jsonrpc": "2.0", "id": "last"}`), "last", codeTooLong, want)
-	c.send(t, `{"jsonrpc": "2.0", "method": "notifications/x", "params": {"x": "`+long+`"}}`)
-	c.send(t, `["`+long+`"]`)
+	// A batch: each request it holds; one that holds none, or a message
+	// without an id, with the id null.
+	c.send(t, `[{"jsonrpc": "2.0", "id": 10, "method": "ping"}, {"jsonrpc": "2.0", "method": "notifications/x"}, 5, [{"id": 0}], `+
+		`{"jsonrpc": "2.0", "method": "tools/call", "params": {"x": "`+long+`"}, "id": "eleven"}]`)
+	isError(t, c.read(t), 10.0, codeTooLong, want)
+	isError(t, c.read(t), "eleven", codeTooLong, want)
+	isError(t, c.ask(t, `{"jsonrpc": "2.0", "method": "notifications/x", "params": {"x": "`+long+`"}}`), nil, codeTooLong, want)
+	isError(t, c.ask(t, `["`+long+`"]`), nil, codeTooLong, want)
 	// One byte more than the most is too long; the most is sent.
 	most := func(id string, more int) string {
 		prefix, suffix := `{"jsonrpc": "2.0", "id": `+id+`, "method": "tools/list", "params": {"x": "`, `"}}`
@@ -214,7 +238,7 @@ func TestATooLongMessage(t *testing.T) {
 		t.Fatal("a message too long was sent")
 	}
 	isError(t, c.ask(t, most("9", 0)), 9.0, codeNoAnswer, "HTTP 200 OK, with neither JSON nor an event stream")
-	if !sent.Load() || strings.Count(c.log.String(), "a message from the client is too long to send") != 5 {
+	if !sent.Load() || strings.Count(c.log.String(), "a message from the client is too long to send") != 6 {
 		t.Fatalf("sent %v, logged %s", sent.Load(), c.log)
 	}
 }

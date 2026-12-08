@@ -30,15 +30,17 @@ type response struct {
 
 // answerWire is a JSON-RPC message from the server as the relay reads it.
 type answerWire struct {
-	ID     json.RawMessage `json:"id"`
-	Method string          `json:"method"`
-	Result struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Result  struct {
 		ProtocolVersion string `json:"protocolVersion"`
 	} `json:"result"`
 }
 
-// readAnswer reads a message from the server, a JSON value, or a batch of
-// them. It fails when raw is not JSON.
+// readAnswer reads a message from the server, or a batch of them. It fails
+// when raw is not JSON, or is not JSON-RPC: an object of version 2.0, or
+// an array of them. Nothing else reaches the client.
 func readAnswer(raw []byte) (answer, error) {
 	var b bytes.Buffer
 	if err := json.Compact(&b, raw); err != nil {
@@ -50,7 +52,10 @@ func readAnswer(raw []byte) (answer, error) {
 		_ = json.Unmarshal(a.line, &messages) // a member of another type stays empty
 	} else {
 		messages = make([]answerWire, 1)
-		_ = json.Unmarshal(a.line, &messages[0])
+		_ = json.Unmarshal(a.line, &messages[0]) // a member of another type stays empty
+	}
+	if !jsonRPC(messages) {
+		return answer{}, errors.New("the server's answer is not a JSON-RPC message")
 	}
 	for _, w := range messages {
 		// A request or a notification has a method; a response, none.
@@ -59,6 +64,17 @@ func readAnswer(raw []byte) (answer, error) {
 		}
 	}
 	return a, nil
+}
+
+// jsonRPC says whether messages are messages of JSON-RPC 2.0, one at least.
+// One that was not an object is empty, without its version.
+func jsonRPC(messages []answerWire) bool {
+	for _, w := range messages {
+		if w.JSONRPC != "2.0" {
+			return false
+		}
+	}
+	return len(messages) > 0
 }
 
 // answers says whether a answers a request in waiting.
@@ -71,20 +87,20 @@ func (a answer) answers(waiting map[string]bool) bool {
 	return false
 }
 
-// relayAnswer relays the server's answer to the message m to the client,
-// and fails, saying what failed, when the answer is not one. A success
-// (2xx) holds messages as JSON or as an event stream; a notification's
-// may hold none (202).
-func (p *pipe) relayAnswer(res *http.Response, m message, waiting map[string]bool) error {
+// relayAnswer hands each message of the server's answer to deliver, and
+// strikes the requests it answers from waiting. It fails, saying what
+// failed, when the answer is not one. A success (2xx) holds messages as
+// JSON or as an event stream; a notification's may hold none (202).
+func relayAnswer(res *http.Response, waiting map[string]bool, deliver func(answer)) error {
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return p.relayRefusal(res, m, waiting)
+		return relayRefusal(res, waiting, deliver)
 	}
 	media, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
 	if media == "text/event-stream" {
-		return p.relayEvents(res.Body, m, waiting)
+		return relayEvents(res.Body, waiting, deliver)
 	}
 	if media == "application/json" {
-		return p.relayJSON(res.Body, m, waiting)
+		return relayJSON(res.Body, waiting, deliver)
 	}
 	if len(waiting) > 0 {
 		return fmt.Errorf("HTTP %s, with neither JSON nor an event stream", res.Status)
@@ -93,15 +109,15 @@ func (p *pipe) relayAnswer(res *http.Response, m message, waiting map[string]boo
 }
 
 // relayRefusal relays an answer that is not a success when it answers a
-// request of m, as the server's refusals in JSON-RPC do, and else fails
-// with its status and body.
-func (p *pipe) relayRefusal(res *http.Response, m message, waiting map[string]bool) error {
+// request in waiting, as the server's refusals in JSON-RPC do, and else
+// fails with its status and body.
+func relayRefusal(res *http.Response, waiting map[string]bool, deliver func(answer)) error {
 	body, err := readBody(res.Body)
 	if err != nil {
 		return err
 	}
 	if a, err := readAnswer(body); err == nil && a.answers(waiting) {
-		p.deliver(a, m, waiting)
+		take(a, waiting, deliver)
 		return nil
 	}
 	if body = bytes.TrimSpace(body); len(body) > 0 {
@@ -111,7 +127,7 @@ func (p *pipe) relayRefusal(res *http.Response, m message, waiting map[string]bo
 }
 
 // relayJSON relays body, the server's answer in JSON.
-func (p *pipe) relayJSON(body io.Reader, m message, waiting map[string]bool) error {
+func relayJSON(body io.Reader, waiting map[string]bool, deliver func(answer)) error {
 	raw, err := readBody(body)
 	if err != nil {
 		return err
@@ -120,7 +136,7 @@ func (p *pipe) relayJSON(body io.Reader, m message, waiting map[string]bool) err
 	if err != nil {
 		return err
 	}
-	p.deliver(a, m, waiting)
+	take(a, waiting, deliver)
 	return nil
 }
 
@@ -137,8 +153,8 @@ func readBody(body io.Reader) ([]byte, error) {
 }
 
 // relayEvents relays the messages of body, the server's answer as an event
-// stream, until every request of m has its answer.
-func (p *pipe) relayEvents(body io.Reader, m message, waiting map[string]bool) error {
+// stream, until every request in waiting has its answer.
+func relayEvents(body io.Reader, waiting map[string]bool, deliver func(answer)) error {
 	events := newEvents(body)
 	for len(waiting) > 0 {
 		data, err := events.next()
@@ -149,7 +165,7 @@ func (p *pipe) relayEvents(body io.Reader, m message, waiting map[string]bool) e
 		if err != nil {
 			return err
 		}
-		p.deliver(a, m, waiting)
+		take(a, waiting, deliver)
 	}
 	return nil
 }
@@ -165,17 +181,13 @@ func streamError(err error) error {
 	return errors.New(describe(err))
 }
 
-// deliver writes a to the client and strikes the requests it answers from
-// waiting. The answer to initialize sets the protocol version of the
-// messages after it, before the client can read it and send them.
-func (p *pipe) deliver(a answer, m message, waiting map[string]bool) {
+// take strikes the requests that a answers from waiting, and hands a to
+// deliver.
+func take(a answer, waiting map[string]bool, deliver func(answer)) {
 	for _, r := range a.responses {
 		delete(waiting, r.id)
-		if m.method == "initialize" && r.version != "" {
-			p.setVersion(r.version)
-		}
 	}
-	p.write(a.line)
+	deliver(a)
 }
 
 // events reads the messages of an event stream.
@@ -183,7 +195,8 @@ type events struct{ s *bufio.Scanner }
 
 func newEvents(r io.Reader) events {
 	s := bufio.NewScanner(r)
-	s.Buffer(make([]byte, 0, 64<<10), maxAnswer)
+	// A line of data as long as the most, with its field and its end.
+	s.Buffer(make([]byte, 0, 64<<10), maxAnswer+len("data: \r\n"))
 	return events{s}
 }
 
@@ -195,7 +208,10 @@ func (e events) next() ([]byte, error) {
 	var ev event
 	for e.s.Scan() {
 		if line := e.s.Bytes(); len(line) > 0 {
-			ev.add(line)
+			// The event's data, its lines together, at most maxAnswer.
+			if ev.add(line); len(ev.data) > maxAnswer {
+				return nil, bufio.ErrTooLong
+			}
 			continue
 		}
 		if ev.isMessage() {

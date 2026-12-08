@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"reflect"
 	"slices"
 	"strconv"
@@ -14,19 +15,24 @@ import (
 	"pgregory.net/rapid"
 )
 
-// drawID draws a JSON-RPC id: a string, or a whole number that a float64
-// holds exactly.
+// drawID draws a JSON-RPC id: a string, or a whole number, as large as
+// 30 digits, so beyond what a float64 holds exactly.
 func drawID(t *rapid.T, label string) any {
-	return rapid.OneOf(rapid.Int64Range(-(1<<53), 1<<53).AsAny(), rapid.String().AsAny()).Draw(t, label)
+	number := rapid.Custom(func(t *rapid.T) any {
+		digits := rapid.StringMatching(`-?(0|[1-9][0-9]{0,29})`).Draw(t, "digits")
+		return json.Number(strings.Replace(digits, "-0", "0", 1))
+	})
+	return rapid.OneOf(number, rapid.String().AsAny()).Draw(t, label)
 }
 
 // spellings are ways to write id in JSON: as encoding/json does, without
 // escaping HTML, with every character escaped; a number also with a
-// fraction and with an exponent.
+// fraction, with an exponent, and with a point moved.
 func spellings(id any) []string {
-	if n, ok := id.(int64); ok {
-		s := strconv.FormatInt(n, 10)
-		return []string{s, s + ".0", s + "e0"}
+	if n, ok := id.(json.Number); ok && n == "0" {
+		return []string{"0", "-0", "0.0", "0e7", "-0.000E-3"}
+	} else if ok {
+		return []string{string(n), string(n) + ".0", string(n) + "E+0", string(n) + "0e-1", string(n) + ".000e00"}
 	}
 	s := id.(string)
 	var plain bytes.Buffer
@@ -42,8 +48,21 @@ func spellings(id any) []string {
 	return []string{string(must(json.Marshal(s))), strings.TrimSuffix(plain.String(), "\n"), escaped.String()}
 }
 
+// sameID says whether a and b, drawn by drawID, are the same id: the same
+// string, or the same number, exactly.
+func sameID(a, b any) bool {
+	x, xok := a.(json.Number)
+	y, yok := b.(json.Number)
+	if xok && yok {
+		m, _ := new(big.Int).SetString(string(x), 10)
+		n, _ := new(big.Int).SetString(string(y), 10)
+		return m.Cmp(n) == 0
+	}
+	return a == b
+}
+
 // An id's key is the same however the id is spelled, and differs between
-// ids that differ; no id has the key "".
+// ids that differ, however large: 2^53+1 and 2^53 are two ids.
 func TestIDKey(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		a, b := drawID(t, "a"), drawID(t, "b")
@@ -53,12 +72,64 @@ func TestIDKey(t *testing.T) {
 				t.Fatalf("idKey(%s) = %s, idKey of %v = %s", s, idKey(json.RawMessage(s)), a, key)
 			}
 		}
-		if (key == idKey(must(json.Marshal(b)))) != reflect.DeepEqual(a, b) || key == "" {
+		if (key == idKey(must(json.Marshal(b)))) != sameID(a, b) {
 			t.Fatalf("idKey of %#v = %s, of %#v = %s", a, key, b, idKey(must(json.Marshal(b))))
 		}
 	})
-	if idKey(nil) != "" {
-		t.Fatalf("idKey(nil) = %q", idKey(nil))
+	if idKey(json.RawMessage("9007199254740993")) == idKey(json.RawMessage("9007199254740992")) {
+		t.Fatal("2^53+1 and 2^53 have one key")
+	}
+}
+
+// drawNumber draws a JSON number: digits, a point among them or not, and an
+// exponent or not, as large or small as 10^40 and 10^-40.
+func drawNumber(t *rapid.T, label string) string {
+	sign := rapid.SampledFrom([]string{"", "-"}).Draw(t, label+" sign")
+	digits := rapid.StringMatching(`[0-9]{1,12}`).Draw(t, label+" digits")
+	point := rapid.IntRange(1, len(digits)).Draw(t, label+" point")
+	whole := strings.TrimLeft(digits[:point], "0")
+	if whole == "" {
+		whole = "0"
+	}
+	s := sign + whole
+	if point < len(digits) {
+		s += "." + digits[point:]
+	}
+	if rapid.Bool().Draw(t, label+" exponent") {
+		s += rapid.SampledFrom([]string{"e", "E", "e+", "E-"}).Draw(t, label+" e") + strconv.Itoa(rapid.IntRange(0, 40).Draw(t, label+" power"))
+	}
+	return s
+}
+
+// A number's key is the same for two numbers just when they are equal,
+// exactly; its integer text is its value, in decimal, when it is a whole
+// number within 2^53-1 of zero, and else there is none.
+func TestNumberKey(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		a, b := drawNumber(t, "a"), drawNumber(t, "b")
+		x, _ := new(big.Rat).SetString(a)
+		y, _ := new(big.Rat).SetString(b)
+		if (numberKey(a) == numberKey(b)) != (x.Cmp(y) == 0) {
+			t.Fatalf("numberKey(%s) = %s, numberKey(%s) = %s", a, numberKey(a), b, numberKey(b))
+		}
+		safe := x.IsInt() && new(big.Int).Abs(x.Num()).Cmp(big.NewInt(maxSafeInteger)) <= 0
+		text, ok := integerText(a)
+		if ok != safe || (ok && text != x.Num().String()) {
+			t.Fatalf("integerText(%s) = %s, %v", a, text, ok)
+		}
+	})
+}
+
+// The edges of the integers a header can carry: 2^53-1 and 9*10^15 are
+// two, 2^53 and 10^16 are not, nor is a fraction.
+func TestIntegerTextAtTheEdges(t *testing.T) {
+	for s, want := range map[string]string{
+		"9007199254740991": "9007199254740991", "-9007199254740991": "-9007199254740991", "9e15": "9000000000000000",
+		"42": "42", "4.2e1": "42", "-0": "0", "0.0e5": "0", "9007199254740992": "", "1e16": "", "0.5": "", "-1e-1": "",
+	} {
+		if got, ok := integerText(s); got != want || ok != (want != "") {
+			t.Errorf("integerText(%s) = %q, %v; want %q", s, got, ok, want)
+		}
 	}
 }
 

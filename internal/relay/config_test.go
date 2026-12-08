@@ -29,8 +29,16 @@ func TestLoad(t *testing.T) {
 			Config{URL: "https://karukan.example/mcp/readonly", CAFile: "ca"}},
 		{map[string]string{"KARUKAN_MCP_URL": "https://karukan.example:8443/mcp", "KARUKAN_MCP_CERT_FILE": "c", "KARUKAN_MCP_KEY_FILE": "k", "KARUKAN_MCP_CA_FILE": "ca"},
 			Config{URL: "https://karukan.example:8443/mcp", CertFile: "c", KeyFile: "k", CAFile: "ca"}},
+		// An empty variable is not set, as a client passes an optional
+		// setting the user left empty.
 		{map[string]string{"KARUKAN_MCP_URL": "https://karukan.example/mcp", "KARUKAN_MCP_CERT_FILE": "", "KARUKAN_MCP_KEY_FILE": "", "KARUKAN_MCP_CA_FILE": ""},
 			Config{URL: "https://karukan.example/mcp"}},
+		{map[string]string{"KARUKAN_MCP_URL": "http://localhost:8080/mcp", "KARUKAN_MCP_CERT_FILE": "", "KARUKAN_MCP_KEY_FILE": "", "KARUKAN_MCP_CA_FILE": ""},
+			Config{URL: "http://localhost:8080/mcp"}},
+		{map[string]string{"KARUKAN_MCP_URL": "https://karukan.example/mcp", "KARUKAN_MCP_CERT_FILE": "", "KARUKAN_MCP_KEY_FILE": "", "KARUKAN_MCP_CA_FILE": "ca"},
+			Config{URL: "https://karukan.example/mcp", CAFile: "ca"}},
+		{map[string]string{"KARUKAN_MCP_URL": "https://karukan.example/mcp", "KARUKAN_MCP_CERT_FILE": "c", "KARUKAN_MCP_KEY_FILE": "k", "KARUKAN_MCP_CA_FILE": ""},
+			Config{URL: "https://karukan.example/mcp", CertFile: "c", KeyFile: "k"}},
 	} {
 		if got, err := Load(env(c.vars)); err != nil || got != c.want {
 			t.Errorf("Load(%v) = %+v, %v; want %+v", c.vars, got, err, c.want)
@@ -51,13 +59,19 @@ func TestLoadNamesWhatIsWrong(t *testing.T) {
 		{map[string]string{"KARUKAN_MCP_URL": "karukan.example/mcp"}, `KARUKAN_MCP_URL: "karukan.example/mcp" is not an http or https URL`},
 		{map[string]string{"KARUKAN_MCP_URL": "ftp://karukan.example/mcp"}, `KARUKAN_MCP_URL: "ftp://karukan.example/mcp" is not an http or https URL`},
 		{map[string]string{"KARUKAN_MCP_URL": "https:///mcp"}, `KARUKAN_MCP_URL: "https:///mcp" is not an http or https URL`},
-		{map[string]string{"KARUKAN_MCP_URL": "https://karukan.example/%zz"}, `KARUKAN_MCP_URL: "https://karukan.example/%zz" is not an http or https URL`},
+		{map[string]string{"KARUKAN_MCP_URL": "https://karukan.example/%zz"}, "KARUKAN_MCP_URL is not a URL"},
+		// The user information, which may be a password, is never shown.
+		{map[string]string{"KARUKAN_MCP_URL": "https://user:secret@karukan.example/%zz"}, "KARUKAN_MCP_URL is not a URL"},
+		{map[string]string{"KARUKAN_MCP_URL": "ftp://user:secret@karukan.example/mcp"}, `KARUKAN_MCP_URL: "ftp://karukan.example/mcp" is not an http or https URL`},
+		{map[string]string{"KARUKAN_MCP_URL": "https://secret@/mcp"}, `KARUKAN_MCP_URL: "https:///mcp" is not an http or https URL`},
 		{map[string]string{"KARUKAN_MCP_URL": "https://k/mcp", "KARUKAN_MCP_CERT_FILE": "c"}, pair},
+		{map[string]string{"KARUKAN_MCP_URL": "https://k/mcp", "KARUKAN_MCP_CERT_FILE": "c", "KARUKAN_MCP_KEY_FILE": ""}, pair},
+		{map[string]string{"KARUKAN_MCP_URL": "http://k/mcp", "KARUKAN_MCP_CERT_FILE": "", "KARUKAN_MCP_KEY_FILE": "", "KARUKAN_MCP_CA_FILE": "ca"}, https},
 		{map[string]string{"KARUKAN_MCP_URL": "https://k/mcp", "KARUKAN_MCP_KEY_FILE": "k", "KARUKAN_MCP_CA_FILE": "ca"}, pair},
 		{map[string]string{"KARUKAN_MCP_URL": "http://k/mcp", "KARUKAN_MCP_CERT_FILE": "c", "KARUKAN_MCP_KEY_FILE": "k"}, https},
 		{map[string]string{"KARUKAN_MCP_URL": "http://k/mcp", "KARUKAN_MCP_CA_FILE": "ca"}, https},
 	} {
-		if got, err := Load(env(c.vars)); err == nil || err.Error() != c.want || got != (Config{}) {
+		if got, err := Load(env(c.vars)); err == nil || err.Error() != c.want || got != (Config{}) || strings.Contains(err.Error(), "secret") {
 			t.Errorf("Load(%v) = %+v, %v; want %q", c.vars, got, err, c.want)
 		}
 	}

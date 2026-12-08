@@ -16,9 +16,9 @@ type input struct{ r *bufio.Reader }
 
 // next is the next line, without its end (\n or \r\n), or io.EOF once the
 // input ended. A line longer than maxMessage is read to its end and
-// dropped: next fails with errTooLong, and gives the id of the line's
-// top-level object when it has one, so that the request can be answered.
-func (in input) next() ([]byte, json.RawMessage, error) {
+// dropped: next fails with errTooLong, and gives the ids it found in the
+// line (findIDs), so that its requests can be answered.
+func (in input) next() ([]byte, []json.RawMessage, error) {
 	l := &line{r: in.r}
 	// The most, and a \r: a line within it was read to its end.
 	data, err := io.ReadAll(io.LimitReader(l, maxMessage+2))
@@ -31,11 +31,11 @@ func (in input) next() ([]byte, json.RawMessage, error) {
 	if content := bytes.TrimSuffix(data, []byte("\r")); len(content) <= maxMessage {
 		return content, nil, nil
 	}
-	id := findID(io.MultiReader(bytes.NewReader(data), l))
+	ids := findIDs(io.MultiReader(bytes.NewReader(data), l))
 	if _, err := io.Copy(io.Discard, l); err != nil {
 		return nil, nil, err
 	}
-	return nil, id, errTooLong
+	return nil, ids, errTooLong
 }
 
 // line reads r up to the end of a line: it consumes the \n, but does not
@@ -66,42 +66,76 @@ func (l *line) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// findID is the value of the member "id" of the JSON object that r holds,
-// at its top level, or nil. It reads token by token, so it holds no more
-// than the longest string or number of the object at once.
-func findID(r io.Reader) json.RawMessage {
+// findIDs are the ids of the message that r holds: the member "id" of an
+// object, or of each object in an array (a batch), up to where r stops
+// being JSON. It reads token by token, so it holds no more than the
+// longest string or number of the message at once.
+func findIDs(r io.Reader) []json.RawMessage {
 	dec := json.NewDecoder(r)
-	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+	t, err := dec.Token()
+	if err != nil {
 		return nil
 	}
-	for dec.More() {
-		if id, done := member(dec); done {
-			return id
+	if t == json.Delim('{') {
+		if id, _ := objectID(dec); id != nil {
+			return []json.RawMessage{id}
+		}
+		return nil
+	}
+	var ids []json.RawMessage
+	for t == json.Delim('[') && dec.More() {
+		id, err := elementID(dec)
+		if id != nil {
+			ids = append(ids, id)
+		}
+		if err != nil {
+			break
 		}
 	}
-	return nil
+	return ids
 }
 
-// member reads the next member of an object from dec: done, with its
-// value, when it is "id"; done, with none, when dec failed; else not done.
-func member(dec *json.Decoder) (json.RawMessage, bool) {
-	key, err := dec.Token()
+// elementID reads the next element of an array from dec, and returns its
+// member "id" when it is an object that has one.
+func elementID(dec *json.Decoder) (json.RawMessage, error) {
+	t, err := dec.Token()
 	if err != nil {
-		return nil, true
+		return nil, err
 	}
-	if key != "id" {
-		return nil, skip(dec) != nil
+	switch t {
+	case json.Delim('{'):
+		return objectID(dec)
+	case json.Delim('['):
+		return nil, skip(dec, 1)
 	}
-	var id json.RawMessage
-	if dec.Decode(&id) != nil {
-		return nil, true
-	}
-	return id, true
+	return nil, nil
 }
 
-// skip reads the next value of dec, token by token.
-func skip(dec *json.Decoder) error {
-	depth := 0
+// objectID reads the rest of an object from dec, after its {, and returns
+// its member "id", or nil, also when dec failed after it.
+func objectID(dec *json.Decoder) (json.RawMessage, error) {
+	var id json.RawMessage
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return id, err
+		}
+		if key == "id" && id == nil {
+			err = dec.Decode(&id)
+		} else {
+			err = skip(dec, 0)
+		}
+		if err != nil {
+			return id, err
+		}
+	}
+	_, err := dec.Token() // its }
+	return id, err
+}
+
+// skip reads the rest of a value from dec, token by token: depth is how
+// many of its objects and arrays are open (0 before its first token).
+func skip(dec *json.Decoder, depth int) error {
 	for {
 		t, err := dec.Token()
 		if err != nil {

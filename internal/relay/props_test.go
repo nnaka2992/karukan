@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,10 +34,10 @@ func decodeName(value string) (string, bool) {
 func TestEncodeNameRoundTrips(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		name := rapid.OneOf(rapid.String(), rapid.StringMatching(`[ -~]{0,20}`), rapid.StringMatching(`=\?base64\?[A-Za-z0-9+/=]*\?=`)).Draw(t, "name")
-		value := encodeName(name)
+		value := headerValue(name)
 		got, ok := decodeName(value)
 		if !headerSafe.MatchString(value) || !ok || got != name || asItself(name) != (value == name) {
-			t.Fatalf("encodeName(%q) = %q, which decodes to %q", name, value, got)
+			t.Fatalf("headerValue(%q) = %q, which decodes to %q", name, value, got)
 		}
 	})
 }
@@ -57,8 +58,8 @@ func TestEncodeNameAtTheEdges(t *testing.T) {
 		"a b": "a b", "~": "~", "!": "!", "": "", "=?base64?": "=?base64?",
 		" a": "=?base64?IGE=?=", "a\t": "=?base64?YQk=?=", "\x1f": "=?base64?Hw==?=", "\x7f": "=?base64?fw==?=", "=?base64??=": "=?base64?PT9iYXNlNjQ/Pz0=?=",
 	} {
-		if got := encodeName(name); got != want {
-			t.Errorf("encodeName(%q) = %q, want %q", name, got, want)
+		if got := headerValue(name); got != want {
+			t.Errorf("headerValue(%q) = %q, want %q", name, got, want)
 		}
 	}
 }
@@ -94,7 +95,7 @@ func wantHeader(m message, version string) http.Header {
 	}
 	want.Set("Mcp-Method", m.method)
 	if m.method == "tools/call" || m.method == "prompts/get" || m.method == "resources/read" {
-		want.Set("Mcp-Name", encodeName(m.name))
+		want.Set("Mcp-Name", headerValue(m.name))
 	}
 	return want
 }
@@ -103,11 +104,6 @@ func headersEqual(a, b http.Header) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
 	return bytes.Equal(x, y)
-}
-
-// jsonID draws a JSON-RPC id: a number or a string.
-func jsonID() *rapid.Generator[any] {
-	return rapid.OneOf(rapid.Int64().AsAny(), rapid.String().AsAny())
 }
 
 // drawMessage draws a message as a client may write it: a request, a
@@ -124,7 +120,7 @@ func drawMessage(t *rapid.T) ([]byte, message) {
 		members["params"] = drawParams(t, &want)
 	}
 	if kind != "notification" {
-		id := jsonID().Draw(t, "id")
+		id := drawID(t, "id")
 		members["id"] = id
 		if kind == "request" {
 			want.ids = []json.RawMessage{must(json.Marshal(id))}
@@ -135,23 +131,27 @@ func drawMessage(t *rapid.T) ([]byte, message) {
 
 // drawParams draws the params of a message of want.method, and sets in
 // want what parse must read of them: the version in their _meta, the name
-// the method acts on, the request notifications/cancelled cancels.
+// the method acts on, a call's arguments, the request
+// notifications/cancelled cancels.
 func drawParams(t *rapid.T, want *message) map[string]any {
-	params := map[string]any{"arguments": map[string]any{"id": jsonID().Draw(t, "inner"), "x": rapid.String().Draw(t, "x")}}
+	arguments := map[string]any{"id": drawID(t, "inner"), "x": rapid.String().Draw(t, "x")}
+	params := map[string]any{"arguments": arguments}
 	if rapid.Bool().Draw(t, "meta") {
 		want.version = rapid.StringMatching(`20[0-9]{2}-[0-9]{2}-[0-9]{2}`).Draw(t, "version")
 		params["_meta"] = map[string]any{"io.modelcontextprotocol/protocolVersion": want.version}
 	}
 	name := rapid.String().Draw(t, "name")
 	switch want.method {
-	case "tools/call", "prompts/get":
+	case "tools/call":
+		want.name, params["name"], want.arguments = name, name, must(json.Marshal(arguments))
+	case "prompts/get":
 		want.name, params["name"] = name, name
 	case "resources/read":
 		want.name, params["uri"] = name, name
 	case "notifications/cancelled":
 		if rapid.Bool().Draw(t, "names one") {
-			id := jsonID().Draw(t, "cancelled")
-			want.cancels, params["requestId"] = idKey(must(json.Marshal(id))), id
+			id := drawID(t, "cancelled")
+			want.cancels, params["requestId"] = []string{idKey(must(json.Marshal(id)))}, id
 		}
 	}
 	return params
@@ -203,7 +203,8 @@ func must[T any](v T, err error) T {
 }
 
 // parse reads what the relay needs of any message, wherever its members
-// are; a batch is its requests; anything not JSON is refused.
+// are; a batch is its requests and its cancellations; anything not JSON is
+// refused.
 func TestParse(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		raw, want := drawMessage(t)
@@ -214,7 +215,7 @@ func TestParse(t *testing.T) {
 		raw2, want2 := drawMessage(t)
 		batch := []byte("[" + string(raw) + ", " + string(raw2) + "]")
 		got, err = parse(batch)
-		if err != nil || !messagesEqual(got, message{ids: append(want.ids, want2.ids...)}) {
+		if err != nil || !messagesEqual(got, message{ids: append(want.ids, want2.ids...), cancels: append(want.cancels, want2.cancels...)}) {
 			t.Fatalf("parse(%s) = %+v, %v", batch, got, err)
 		}
 		if _, err := parse(raw[:len(raw)-1]); !errors.Is(err, errNotJSON) {
@@ -225,26 +226,60 @@ func TestParse(t *testing.T) {
 
 func messagesEqual(a, b message) bool {
 	return string(must(json.Marshal(a.ids))) == string(must(json.Marshal(b.ids))) && a.method == b.method && a.name == b.name &&
-		a.version == b.version && a.cancels == b.cancels
+		a.version == b.version && slices.Equal(a.cancels, b.cancels) && (a.arguments == nil) == (b.arguments == nil) &&
+		(a.arguments == nil || jsonSame(a.arguments, b.arguments))
 }
 
-// findID finds a request's id wherever it is among the object's members,
-// whatever the others hold; an object without one, or what is not an
-// object, has none.
-func TestFindID(t *testing.T) {
+// findIDs finds the id of a message, or of each object of a batch,
+// wherever it is among the object's members, whatever the others hold; up
+// to where the message is cut short, the ids before it.
+func TestFindIDs(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		raw, want := drawMessage(t)
-		var w struct{ ID json.RawMessage }
-		_ = json.Unmarshal(raw, &w)
-		got := findID(bytes.NewReader(raw))
-		if idKey(got) != idKey(w.ID) || (want.ids != nil && idKey(got) != idKey(want.ids[0])) {
-			t.Fatalf("findID(%s) = %s, want %s", raw, got, w.ID)
+		raw, want := drawLine(t)
+		if got := keys(findIDs(bytes.NewReader(raw))); !slices.Equal(got, want) {
+			t.Fatalf("findIDs(%s) = %q, want %q", raw, got, want)
 		}
 		cut := rapid.IntRange(0, len(raw)).Draw(t, "cut")
-		if got := findID(bytes.NewReader(raw[:cut])); got != nil && idKey(got) != idKey(w.ID) {
-			t.Fatalf("findID(%s) = %s", raw[:cut], got)
+		if got := keys(findIDs(bytes.NewReader(raw[:cut]))); len(got) > len(want) || !slices.Equal(got, want[:len(got)]) {
+			t.Fatalf("findIDs(%s) = %q, want a start of %q", raw[:cut], got, want)
 		}
 	})
+}
+
+// drawLine draws a line from a client: a message, or a batch of messages
+// and other values, and the keys of the ids findIDs must find in it.
+func drawLine(t *rapid.T) ([]byte, []string) {
+	idOf := func(raw []byte) []string {
+		var w struct{ ID json.RawMessage }
+		if _ = json.Unmarshal(raw, &w); w.ID == nil {
+			return nil
+		}
+		return []string{idKey(w.ID)}
+	}
+	raw, _ := drawMessage(t)
+	if !rapid.Bool().Draw(t, "batch") {
+		return raw, idOf(raw)
+	}
+	var elements []string
+	var want []string
+	for range rapid.IntRange(0, 3).Draw(t, "elements") {
+		if rapid.Bool().Draw(t, "a message") {
+			raw, _ := drawMessage(t)
+			elements, want = append(elements, string(raw)), append(want, idOf(raw)...)
+			continue
+		}
+		elements = append(elements, rapid.SampledFrom([]string{`5`, `"id"`, `[{"id": 1}, [2]]`, `null`}).Draw(t, "other"))
+	}
+	return []byte("[" + strings.Join(elements, ", ") + "]"), want
+}
+
+// keys are the keys (idKey) of ids.
+func keys(ids []json.RawMessage) []string {
+	var k []string
+	for _, id := range ids {
+		k = append(k, idKey(id))
+	}
+	return k
 }
 
 // ascii makes any text printable ASCII, of maxText bytes at most, and

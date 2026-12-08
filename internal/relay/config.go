@@ -27,7 +27,9 @@ type Config struct {
 }
 
 // Load reads the relay's settings through lookup (os.LookupEnv). A
-// variable that is set but empty counts as not set.
+// variable that is set but empty counts as not set, as when a client
+// passes an optional setting that the user left empty. An error never
+// quotes the URL's user information, which may be a password.
 func Load(lookup func(string) (string, bool)) (Config, error) {
 	var cfg Config
 	cfg.URL, _ = lookup("KARUKAN_MCP_URL")
@@ -35,8 +37,13 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, errors.New("KARUKAN_MCP_URL is not set")
 	}
 	u, err := url.Parse(cfg.URL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return Config{}, fmt.Errorf("KARUKAN_MCP_URL: %q is not an http or https URL", cfg.URL)
+	if err != nil {
+		return Config{}, errors.New("KARUKAN_MCP_URL is not a URL")
+	}
+	if (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		shown := *u
+		shown.User = nil
+		return Config{}, fmt.Errorf("KARUKAN_MCP_URL: %q is not an http or https URL", shown.String())
 	}
 	cfg.CertFile, _ = lookup("KARUKAN_MCP_CERT_FILE")
 	cfg.KeyFile, _ = lookup("KARUKAN_MCP_KEY_FILE")
