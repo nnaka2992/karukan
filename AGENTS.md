@@ -16,6 +16,7 @@ A tool checks each rule below. `scripts/check.sh` runs all of them but the mutat
 | Every mutant in the packages whose tests changed is killed. CI does not run it, so run it before you push. | `go run ./tools/mutation` |
 | Problem titles and fixed details are ASCII: responses hold no text but English and what the client sent. | `TestTheTextIsASCII` in `internal/problem`, and every refused request in the tests of `internal/api` |
 | The server and `api/openapi.yaml` agree on every request, response and route. | the contract tests of `internal/api` (`contract_test.go`) |
+| The Claude Code plugin's files have their required fields, and pass `karukan mcp` the variables it reads, from the options they declare. | `plugin_test.go` in `internal/relay` |
 | CI runs only for the repository owner's pushes and runs. | the `if:` of every job in `.github/workflows/ci.yml` |
 
 ## Exceptions

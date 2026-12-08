@@ -1,0 +1,14 @@
+{
+  "name": "karukan",
+  "owner": {
+    "name": "nnaka2992"
+  },
+  "description": "karukan's MCP tools for Claude Code.",
+  "plugins": [
+    {
+      "name": "karukan",
+      "source": "./claude-plugin",
+      "description": "karukan's MCP tools, through the stdio relay karukan mcp."
+    }
+  ]
+}

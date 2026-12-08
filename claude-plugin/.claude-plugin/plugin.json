@@ -1,0 +1,27 @@
+{
+  "name": "karukan",
+  "description": "karukan's MCP tools, through the stdio relay karukan mcp, which needs the karukan command on PATH.",
+  "userConfig": {
+    "url": {
+      "type": "string",
+      "title": "MCP endpoint",
+      "description": "karukan's MCP endpoint, such as https://karukan.example.com:8443/mcp, or its /mcp/readonly for the read tools only.",
+      "required": true
+    },
+    "cert_file": {
+      "type": "file",
+      "title": "Client certificate",
+      "description": "For mutual TLS: the client certificate, in PEM. Set it with the key, or leave both empty."
+    },
+    "key_file": {
+      "type": "file",
+      "title": "Client key",
+      "description": "For mutual TLS: the client certificate's private key, in PEM."
+    },
+    "ca_file": {
+      "type": "file",
+      "title": "Server CA",
+      "description": "The CA certificates that signed karukan's certificate, in PEM. Leave it empty for the system's."
+    }
+  }
+}

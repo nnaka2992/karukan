@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "karukan": {
+      "command": "karukan",
+      "args": ["mcp"],
+      "env": {
+        "KARUKAN_MCP_URL": "${user_config.url}",
+        "KARUKAN_MCP_CERT_FILE": "${user_config.cert_file}",
+        "KARUKAN_MCP_KEY_FILE": "${user_config.key_file}",
+        "KARUKAN_MCP_CA_FILE": "${user_config.ca_file}"
+      }
+    }
+  }
+}

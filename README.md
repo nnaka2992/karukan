@@ -45,13 +45,13 @@ In another terminal, run `node examples/quickstart.ts`. [The example](examples/q
 
 ## Connect an AI agent
 
-karukan serves AI agents over the [Model Context Protocol](https://modelcontextprotocol.io) at `/mcp`, on the API's port. Its tools check every write against the rules, as the API does, and a refusal lists every violation for the agent to read. To add karukan to Claude Code:
+karukan serves AI agents over the [Model Context Protocol](https://modelcontextprotocol.io) at `/mcp`, on the API's port. To add karukan to Claude Code:
 
 ```sh
 claude mcp add --transport http karukan http://127.0.0.1:8080/mcp
 ```
 
-For an agent that should only read, use `/mcp/readonly` instead, which has only the tools that read.
+[Connect an AI agent](docs/mcp.md) has the read-only endpoint, mutual TLS, the Claude Code plugin, and other clients.
 
 [docs/demo](docs/demo) has the script that seeds the board of the demo above, and the VHS tape that records it.
 
@@ -64,6 +64,7 @@ For an agent that should only read, use `/mcp/readonly` instead, which has only 
 | [OpenAPI document](api/openapi.yaml) | Every endpoint, with its requests, responses, errors, and limits. |
 | [Configuration](docs/configuration.md) | Environment variables, TLS, timeouts, and logs. |
 | [Deploy karukan](docs/deployment.md) | Prepare PostgreSQL, apply the migrations, and run karukan. |
+| [Connect an AI agent](docs/mcp.md) | The MCP endpoints, and how to connect Claude Code and other clients. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Set up the tools, run the checks, and pass CI. |
 
 ## Security
