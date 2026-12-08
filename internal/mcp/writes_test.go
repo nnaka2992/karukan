@@ -260,7 +260,7 @@ func TestWriteJSONIsExact(t *testing.T) {
 		if status != http.StatusCreated {
 			t.Fatalf("%d %s", status, answer)
 		}
-		written := e.callRaw(t, c.tool, `{"idempotency_key": "`+newKey()+`", `+c.arguments[1:])
+		written, _ := e.callRaw(t, c.tool, `{"idempotency_key": "`+newKey()+`", `+c.arguments[1:])
 		want, got := e.read(t, c.read, answer, c.member), e.read(t, c.read, written, c.member)
 		if !bytes.Equal(got, want) || !bytes.Contains(got, []byte("9007199254740993")) || !bytes.Contains(got, []byte("1.0")) ||
 			!bytes.Contains(got, []byte("0.1000000000000000055511151231257827")) {
@@ -269,21 +269,43 @@ func TestWriteJSONIsExact(t *testing.T) {
 	}
 }
 
+// A write's result is the API's answer, byte for byte: the same request
+// sent to the API with the same key gets the answer the API stored, and
+// the tool's text is it. Its structured content is the same JSON.
+func TestAWritesResultIsTheAPIsAnswer(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	o := newOffice(t, e)
+	key := newKey()
+	body := `{"documents": [{"ref": "<a&b>", "schema_id": "` + o.schema["project"] + `", "content": ` + exactNumbers + `}]}`
+	structured, text := e.callRaw(t, "create_project", `{"idempotency_key": "`+key+`", `+body[1:])
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/projects", strings.NewReader(body))
+	r.Header.Set("Idempotency-Key", key)
+	w := httptest.NewRecorder()
+	e.handler.ServeHTTP(w, r)
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, structured); err != nil || w.Code != http.StatusCreated || text != w.Body.String() || compact.String() != text ||
+		!strings.Contains(text, "{\"\\u003ca\\u0026b\\u003e\":") {
+		t.Fatalf("the tool gave\n%s\n%s\nthe API %d\n%s", structured, text, w.Code, w.Body)
+	}
+}
+
 // callRaw calls the tool name with arguments, raw JSON, in a request of
-// its own, and returns the structured content of its success.
-func (e *env) callRaw(t *testing.T, name, arguments string) json.RawMessage {
+// its own, and returns the structured content and the text of its success.
+func (e *env) callRaw(t *testing.T, name, arguments string) (json.RawMessage, string) {
 	t.Helper()
 	status, body := e.exchange(t, fullPath, []byte(`{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "`+name+`", "arguments": `+arguments+`}}`), nil)
 	var res struct {
 		Result struct {
 			StructuredContent json.RawMessage
+			Content           []struct{ Text string }
 			IsError           bool
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(eventData(t, body), &res); err != nil || status != http.StatusOK || res.Result.IsError {
+	if err := json.Unmarshal(eventData(t, body), &res); err != nil || status != http.StatusOK || res.Result.IsError || len(res.Result.Content) != 1 {
 		t.Fatalf("%d %s: %v", status, body, err)
 	}
-	return res.Result.StructuredContent
+	return res.Result.StructuredContent, res.Result.Content[0].Text
 }
 
 // read is the member of the record at prefix whose id the answer of its
