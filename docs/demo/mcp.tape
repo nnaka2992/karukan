@@ -23,8 +23,9 @@
 # Claude Code's own; --verbose shows each call and its answer, the refusal
 # too; the tips are off.
 #
-# VHS makes a GIF with every frame in memory, so the tape records an MP4,
-# and ffmpeg makes the GIF from it. The GIF keeps the rows below Claude
+# VHS was killed while it made a GIF of a recording this long, with 3 GB of
+# memory, so the tape records an MP4, and ffmpeg makes the GIF from it,
+# two passes for the palette. The GIF keeps the rows below Claude
 # Code's header, which names the account's plan, and ends a few seconds
 # after the turn, at 42 seconds for this recording:
 #
