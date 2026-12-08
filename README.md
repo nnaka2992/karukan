@@ -11,6 +11,7 @@ karukan is a workflow-rule engine for kanban boards, with an HTTP JSON API and i
 - Append-only records that keep every status, wait, and dependency change readable.
 - Your own data as JSON documents, validated against JSON Schemas you register.
 - One read lists the tasks that are ready to start.
+- MCP tools for AI agents at `/mcp`, and the read tools alone at `/mcp/readonly`.
 - Optional HTTPS and mutual TLS, with certificates read again when they change.
 
 ## Requirements
@@ -39,6 +40,20 @@ KARUKAN_PORT=8080 go run .
 ```
 
 In another terminal, run `node examples/quickstart.ts`. [The example](examples/quickstart.ts) creates a workflow and two tasks, and shows a change that karukan refuses. To remove the database, run `docker rm -f karukan-postgres`.
+
+## Connect an AI agent
+
+karukan serves AI agents over the [Model Context Protocol](https://modelcontextprotocol.io) at `/mcp`, on the API's port. Its tools check every write against the rules, as the API does, and a refusal lists every violation for the agent to read. To add karukan to Claude Code:
+
+```sh
+claude mcp add --transport http karukan http://127.0.0.1:8080/mcp
+```
+
+For an agent that should only read, use `/mcp/readonly` instead, which has only the tools that read.
+
+![Claude Code asks karukan to finish a release, is refused because a task it depends on is not done, finishes that task first, and finishes the release](docs/demo/mcp.gif)
+
+[docs/demo](docs/demo) has the script that seeds this board and the VHS tape that records it.
 
 ## Documentation
 
