@@ -37,7 +37,7 @@ func everyCall(o *office) []struct {
 	}
 }
 
-// The tools reach every route of the API they must, each with a 200: an
+// The tools reach every route of the API they must, each with a success: an
 // agent can read all that a client of the API can.
 func TestTheToolsReachTheAPI(t *testing.T) {
 	t.Parallel()

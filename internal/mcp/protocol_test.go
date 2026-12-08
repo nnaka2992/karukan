@@ -89,6 +89,22 @@ func TestALegacyClient(t *testing.T) {
 	refused(t, cs, "get_project", args{"project_id": missing()}, "PROJECT_NOT_FOUND: ")
 }
 
+// /mcp/readonly's tools read the API through readOnly as /mcp's do, its
+// problems too.
+func TestReadOnlyReads(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	o := newOffice(t, e)
+	cs := e.session(t, readOnlyPath, nil)
+	if got := call[task](t, cs, "get_task", args{"project_id": o.p, "task_id": o.e}); got.State != (state{o.todo, "backlog"}) {
+		t.Fatalf("%+v", got)
+	}
+	if got := call[map[string]any](t, cs, "get_global_wip", args{}); !jsonEqual(got, args{"count": 1, "limit": nil}) {
+		t.Fatalf("%v", got)
+	}
+	refused(t, cs, "list_tasks", args{"project_id": o.p, "page_token": "!"}, `BAD_PAGE_TOKEN: page_token "!"`)
+}
+
 // post sends body to path with the headers of an MCP client, and more, and
 // returns the status of the answer.
 func (e *env) post(t *testing.T, path string, body []byte, header map[string]string) int {

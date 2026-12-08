@@ -55,8 +55,8 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
-// reached counts the requests each route of the API answered with a 200,
-// by its pattern.
+// reached counts the requests each route of the API answered with a
+// success (2xx: a read's 200, a write's 200 or 201), by its pattern.
 type reached struct {
 	mu       sync.Mutex
 	patterns map[string]int
@@ -67,7 +67,7 @@ func (r *reached) wrap(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		s := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		h.ServeHTTP(s, req)
-		if s.status != http.StatusOK {
+		if s.status < 200 || s.status > 299 {
 			return
 		}
 		r.mu.Lock()
@@ -80,7 +80,7 @@ func (r *reached) wrap(h http.Handler) http.Handler {
 	})
 }
 
-// count is how many 200s the route of pattern answered.
+// count is how many successes the route of pattern answered.
 func (r *reached) count(pattern string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
