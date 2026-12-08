@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -50,29 +51,100 @@ func readTools() []tool {
 }
 
 // read is a tool that only reads, of name, title and description, whose
-// calls call answers. The input schema is In's, narrowed by narrow; the
-// output schema is Out's.
+// calls call answers (add).
 func read[In, Out any](name, title, description string, call func(caller, context.Context, In) (Out, error), narrow ...func(*jsonschema.Schema)) tool {
+	return add(sdk.Tool{
+		Name: name, Title: title, Description: description,
+		// It changes nothing, so a call made again answers the same while
+		// nothing else writes, and it reaches nothing but karukan.
+		Annotations: &sdk.ToolAnnotations{Title: title, ReadOnlyHint: true, DestructiveHint: new(false), IdempotentHint: true, OpenWorldHint: new(false)},
+	}, call, narrow...)
+}
+
+// add is the tool t, whose calls call answers. Its input schema is In's,
+// with every required id not empty (required), narrowed by narrow; its
+// output schema is Out's.
+//
+// The JSON goes both ways as the client and the API wrote it. The SDK's
+// typed tools (sdk.AddTool) decode the arguments and the output into Go's
+// values for JSON, with every number a float64, and encode them again: a
+// document's 9007199254740993 would come back, or be written, as
+// 9007199254740992. Here the arguments are checked against the schema on
+// a decoded copy, and In is decoded from the client's own bytes, so a
+// json.RawMessage keeps them. The output is Out encoded once, as the
+// structured content and as its text.
+func add[In, Out any](t sdk.Tool, call func(caller, context.Context, In) (Out, error), narrow ...func(*jsonschema.Schema)) tool {
 	return func(server *sdk.Server, c caller) {
 		in := schemaOf[In]()
+		required(in)
 		for _, n := range narrow {
 			n(in)
 		}
-		t := &sdk.Tool{
-			Name: name, Title: title, Description: description, InputSchema: in, OutputSchema: schemaOf[Out](),
-			// It changes nothing, so a call made again answers the same
-			// while nothing else writes, and it reaches nothing but karukan.
-			Annotations: &sdk.ToolAnnotations{Title: title, ReadOnlyHint: true, DestructiveHint: new(false), IdempotentHint: true, OpenWorldHint: new(false)},
-		}
-		sdk.AddTool(server, t, func(ctx context.Context, _ *sdk.CallToolRequest, args In) (*sdk.CallToolResult, Out, error) {
-			out, err := call(c, ctx, args)
-			return nil, out, err
+		schema, _ := in.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true}) // inferred from a struct, without $ref: never fails
+		t.InputSchema, t.OutputSchema = in, schemaOf[Out]()
+		server.AddTool(&t, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			args, err := arguments[In](req.Params.Arguments, schema)
+			var out Out
+			if err == nil {
+				out, err = call(c, ctx, args)
+			}
+			return result(out, err), nil
 		})
 	}
 }
 
-// schemaOf is the JSON Schema of T as JSON: a json.RawMessage, which the SDK
-// would take for an array of bytes, is any JSON value.
+// arguments are a call's arguments, raw, as an In, when they are valid
+// against schema: an error otherwise, which the tool gives as its error, as
+// the SDK's typed tools do. No arguments are none: {}.
+func arguments[In any](raw json.RawMessage, schema *jsonschema.Resolved) (In, error) {
+	var in In
+	if len(raw) == 0 {
+		raw = json.RawMessage("{}")
+	}
+	decoded := map[string]any{}
+	err := json.Unmarshal(raw, &decoded)
+	if err == nil {
+		err = schema.Validate(decoded)
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &in)
+	}
+	if err != nil {
+		return in, fmt.Errorf("validating \"arguments\": %w", err)
+	}
+	return in, nil
+}
+
+// result is a call's result: out as JSON, in the structured content and as
+// its one text, or err as an error result.
+func result(out any, err error) *sdk.CallToolResult {
+	res := &sdk.CallToolResult{}
+	if err != nil {
+		res.SetError(err)
+		return res
+	}
+	raw, _ := json.Marshal(out) // strings, numbers, booleans and JSON the API gave: never fails
+	res.StructuredContent, res.Content = json.RawMessage(raw), []sdk.Content{&sdk.TextContent{Text: string(raw)}}
+	return res
+}
+
+// required narrows every required string, and the strings of every required
+// array, to one character at least: they are ids, which an empty string
+// cannot be (it is no path segment).
+func required(s *jsonschema.Schema) {
+	for _, name := range s.Required {
+		p := s.Properties[name]
+		if p.Items != nil {
+			p = p.Items
+		}
+		if p.Type == "string" {
+			p.MinLength = new(1)
+		}
+	}
+}
+
+// schemaOf is the JSON Schema of T as JSON: a json.RawMessage, which
+// jsonschema.For would take for an array of bytes, is any JSON value.
 func schemaOf[T any]() *jsonschema.Schema {
 	opts := &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{reflect.TypeFor[json.RawMessage](): {}}}
 	s, _ := jsonschema.For[T](opts) // structs of strings, numbers, booleans and slices: never fails

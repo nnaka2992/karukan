@@ -126,8 +126,6 @@ func TestGetProject(t *testing.T) {
 	}
 	refused(t, cs, "get_project", args{"project_id": missing()}, "PROJECT_NOT_FOUND: ")
 	refused(t, cs, "get_project", args{"project_id": "p"}, `BAD_ID: project is not a UUID: "p"`)
-	// An empty id leaves no segment for the API's route.
-	refused(t, cs, "get_project", args{"project_id": ""}, "ROUTE_NOT_FOUND: ")
 }
 
 // The WIP of all of karukan, with no limit and then one.
@@ -176,7 +174,6 @@ func TestGetTask(t *testing.T) {
 	refused(t, cs, "get_task", args{"project_id": o.p, "task_id": missing()}, "TASK_NOT_FOUND: ")
 	refused(t, cs, "get_task", args{"project_id": missing(), "task_id": o.a}, "PROJECT_NOT_FOUND: ")
 	refused(t, cs, "get_task", args{"project_id": o.p, "task_id": "a"}, `BAD_ID: task is not a UUID: "a"`)
-	refused(t, cs, "get_task", args{"project_id": "", "task_id": o.a}, "ROUTE_NOT_FOUND: ")
 }
 
 // A project's tasks: all of them, those in a state, or the ready ones, a
@@ -238,10 +235,6 @@ func TestListTasks(t *testing.T) {
 		refused(t, cs, "list_tasks", args{"project_id": "p", "ready_only": ready}, `BAD_ID: project is not a UUID: "p"`)
 	}
 	refused(t, cs, "list_tasks", args{"project_id": o.p, "state_id": "todo"}, `BAD_ID: state is not a UUID: "todo"`)
-	// An empty id in the middle of the path: the API's router cleans the
-	// path to another route's and redirects to it, which is no answer for
-	// a tool.
-	refused(t, cs, "list_tasks", args{"project_id": ""}, "karukan answered GET /projects//tasks with 307 Temporary Redirect")
 	refused(t, cs, "list_tasks", args{"project_id": o.p, "page_size": "two"}, `validating "arguments": `)
 }
 

@@ -109,6 +109,14 @@ func TestReadOnlyReads(t *testing.T) {
 // returns the status of the answer.
 func (e *env) post(t *testing.T, path string, body []byte, header map[string]string) int {
 	t.Helper()
+	status, _ := e.exchange(t, path, body, header)
+	return status
+}
+
+// exchange sends body to path as post does, and returns the answer's
+// status and body.
+func (e *env) exchange(t *testing.T, path string, body []byte, header map[string]string) (int, []byte) {
+	t.Helper()
 	r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, e.url+path, bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -124,8 +132,11 @@ func (e *env) post(t *testing.T, path string, body []byte, header map[string]str
 		t.Fatal(err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	_, _ = io.Copy(io.Discard, res.Body)
-	return res.StatusCode
+	answer, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.StatusCode, answer
 }
 
 const toolsList = `{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}`

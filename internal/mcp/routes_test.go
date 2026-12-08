@@ -3,6 +3,9 @@ package mcp
 import (
 	"strings"
 	"testing"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // mustReach says whether the tools must reach the API's route of pattern:
@@ -37,15 +40,38 @@ func everyCall(o *office) []struct {
 	}
 }
 
+// outputSchemas are the output schemas cs is given, by tool.
+func outputSchemas(t *testing.T, cs *sdk.ClientSession) map[string]*jsonschema.Resolved {
+	t.Helper()
+	list, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemas := map[string]*jsonschema.Resolved{}
+	for _, tool := range list.Tools {
+		s := decode[*jsonschema.Schema](t, tool.OutputSchema)
+		if schemas[tool.Name], err = s.Resolve(nil); err != nil {
+			t.Fatalf("%s: %v", tool.Name, err)
+		}
+	}
+	return schemas
+}
+
 // The tools reach every route of the API they must, each with a success: an
-// agent can read all that a client of the API can.
+// agent can read all that a client of the API can. Each answer is valid
+// against its tool's output schema.
 func TestTheToolsReachTheAPI(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	o := newOffice(t, e)
 	cs := e.session(t, fullPath, nil)
+	schemas := outputSchemas(t, cs)
 	for _, c := range everyCall(o) {
-		call[map[string]any](t, cs, c.tool, c.args)
+		got := call[any](t, cs, c.tool, c.args)
+		// The server does not check its output; this does, for every tool.
+		if err := schemas[c.tool].Validate(got); err != nil {
+			t.Errorf("%s %v: %v", c.tool, c.args, err)
+		}
 	}
 	var must int
 	for _, pattern := range e.api.Patterns() {
