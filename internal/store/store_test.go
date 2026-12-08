@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nnaka2992/karukan/internal/dbtest"
@@ -139,6 +140,11 @@ func TestTheRequestQueries(t *testing.T) {
 	var age time.Duration
 	if err := db.QueryRow(ctx, "SELECT now() - created_at FROM requests WHERE key = $1", key).Scan(&age); err != nil || age < 0 || age > time.Minute {
 		t.Fatalf("stored %v ago, %v", age, err)
+	}
+	// A request without a digest fails its INSERT.
+	_, err := q.InsertRequest(ctx, db, InsertRequestParams{Key: "another", Response: []byte(`{}`)})
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "23502" || pgErr.ColumnName != "digest" {
+		t.Fatalf("InsertRequest without a digest = %v", err)
 	}
 }
 
