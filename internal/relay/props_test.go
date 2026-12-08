@@ -1,0 +1,300 @@
+package relay
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"pgregory.net/rapid"
+)
+
+// decodeName is the value of an Mcp-Name header, decoded as a server must.
+func decodeName(value string) (string, bool) {
+	inner, prefixed := strings.CutPrefix(value, base64Prefix)
+	inner, suffixed := strings.CutSuffix(inner, base64Suffix)
+	if !prefixed || !suffixed {
+		return value, true
+	}
+	raw, err := base64.StdEncoding.DecodeString(inner)
+	return string(raw), err == nil
+}
+
+// A name's header value is printable ASCII with no space or tab at either
+// end, decodes back to the name, and is the name itself when the name is
+// such and does not look encoded.
+func TestEncodeNameRoundTrips(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		name := rapid.OneOf(rapid.String(), rapid.StringMatching(`[ -~]{0,20}`), rapid.StringMatching(`=\?base64\?[A-Za-z0-9+/=]*\?=`)).Draw(t, "name")
+		value := encodeName(name)
+		got, ok := decodeName(value)
+		if !headerSafe.MatchString(value) || !ok || got != name || asItself(name) != (value == name) {
+			t.Fatalf("encodeName(%q) = %q, which decodes to %q", name, value, got)
+		}
+	})
+}
+
+// headerSafe is a value a header holds as it is: printable ASCII, without
+// a space or a tab at either end.
+var headerSafe = regexp.MustCompile(`^(|[!-~]|[!-~][ -~]*[!-~])$`)
+
+// asItself says whether a header carries name as it is: it is safe there,
+// and does not look encoded.
+func asItself(name string) bool {
+	return headerSafe.MatchString(name) && (!strings.HasPrefix(name, base64Prefix) || !strings.HasSuffix(name, base64Suffix))
+}
+
+// The edges of what a header holds as it is.
+func TestEncodeNameAtTheEdges(t *testing.T) {
+	for name, want := range map[string]string{
+		"a b": "a b", "~": "~", "!": "!", "": "", "=?base64?": "=?base64?",
+		" a": "=?base64?IGE=?=", "a\t": "=?base64?YQk=?=", "\x1f": "=?base64?Hw==?=", "\x7f": "=?base64?fw==?=", "=?base64??=": "=?base64?PT9iYXNlNjQ/Pz0=?=",
+	} {
+		if got := encodeName(name); got != want {
+			t.Errorf("encodeName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// methods are methods a client sends, the ones that name what they act on
+// among them.
+var methods = []string{
+	"initialize", "server/discover", "tools/list", "tools/call", "prompts/get", "prompts/list",
+	"resources/read", "resources/list", "ping", "notifications/initialized", "notifications/cancelled", "",
+}
+
+// A message's header has the media types always, MCP-Protocol-Version with
+// a version, and from 2026-07-28 Mcp-Method with a method, and Mcp-Name
+// for the three methods that act on a name.
+func TestHeader(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		m := message{method: rapid.SampledFrom(methods).Draw(t, "method"), name: rapid.String().Draw(t, "name")}
+		version := rapid.SampledFrom([]string{"", "2024-11-05", "2025-06-18", "2025-11-25", "2026-07-28", "2027-01-01"}).Draw(t, "version")
+		if h, want := header(m, version), wantHeader(m, version); !headersEqual(h, want) {
+			t.Fatalf("header(%+v, %q) = %v, want %v", m, version, h, want)
+		}
+	})
+}
+
+// wantHeader is the header that sends m at version.
+func wantHeader(m message, version string) http.Header {
+	want := http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}}
+	if version != "" {
+		want.Set("MCP-Protocol-Version", version)
+	}
+	if version < modern || m.method == "" {
+		return want
+	}
+	want.Set("Mcp-Method", m.method)
+	if m.method == "tools/call" || m.method == "prompts/get" || m.method == "resources/read" {
+		want.Set("Mcp-Name", encodeName(m.name))
+	}
+	return want
+}
+
+func headersEqual(a, b http.Header) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return bytes.Equal(x, y)
+}
+
+// jsonID draws a JSON-RPC id: a number or a string.
+func jsonID() *rapid.Generator[any] {
+	return rapid.OneOf(rapid.Int64().AsAny(), rapid.String().AsAny())
+}
+
+// drawMessage draws a message as a client may write it: a request, a
+// notification or a response, its members in any order, with spaces or
+// not, and what parse must read of it.
+func drawMessage(t *rapid.T) ([]byte, message) {
+	kind := rapid.SampledFrom([]string{"request", "notification", "response"}).Draw(t, "kind")
+	members := map[string]any{"jsonrpc": "2.0"}
+	var want message
+	if kind != "response" {
+		want.method = rapid.SampledFrom(methods[:len(methods)-1]).Draw(t, "method")
+		members["method"] = want.method
+		params := map[string]any{"arguments": map[string]any{"id": jsonID().Draw(t, "inner"), "x": rapid.String().Draw(t, "x")}}
+		if rapid.Bool().Draw(t, "meta") {
+			want.version = rapid.StringMatching(`20[0-9]{2}-[0-9]{2}-[0-9]{2}`).Draw(t, "version")
+			params["_meta"] = map[string]any{"io.modelcontextprotocol/protocolVersion": want.version}
+		}
+		name := rapid.String().Draw(t, "name")
+		switch want.method {
+		case "tools/call", "prompts/get":
+			want.name, params["name"] = name, name
+		case "resources/read":
+			want.name, params["uri"] = name, name
+		case "notifications/cancelled":
+			id := jsonID().Draw(t, "cancelled")
+			want.cancels, params["requestId"] = string(must(json.Marshal(id))), id
+		}
+		members["params"] = params
+	} else {
+		members["result"] = map[string]any{"id": "inner"}
+	}
+	if kind != "notification" {
+		id := jsonID().Draw(t, "id")
+		members["id"] = id
+		if kind == "request" {
+			want.ids = []string{string(must(json.Marshal(id)))}
+		}
+	}
+	return encode(t, members), want
+}
+
+// encode writes members as one JSON object, in an order rapid draws, with
+// spaces between its tokens or not.
+func encode(t *rapid.T, members map[string]any) []byte {
+	keys := rapid.Permutation(sortedKeys(members)).Draw(t, "order")
+	sep := rapid.SampledFrom([]string{"", " ", "\t "}).Draw(t, "space")
+	var b bytes.Buffer
+	b.WriteString("{" + sep)
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteString(sep + "," + sep)
+		}
+		b.Write(must(json.Marshal(k)))
+		b.WriteString(sep + ":" + sep)
+		b.Write(must(json.Marshal(members[k])))
+	}
+	b.WriteString(sep + "}")
+	return b.Bytes()
+}
+
+func sortedKeys(m map[string]any) []string {
+	var keys []string
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return sortStrings(keys)
+}
+
+func sortStrings(s []string) []string {
+	for i := range s {
+		for j := i + 1; j < len(s); j++ {
+			if s[j] < s[i] {
+				s[i], s[j] = s[j], s[i]
+			}
+		}
+	}
+	return s
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+// parse reads what the relay needs of any message, wherever its members
+// are; a batch is its requests; anything not JSON is refused.
+func TestParse(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		raw, want := drawMessage(t)
+		got, err := parse(raw)
+		if err != nil || !messagesEqual(got, want) {
+			t.Fatalf("parse(%s) = %+v, %v; want %+v", raw, got, err, want)
+		}
+		raw2, want2 := drawMessage(t)
+		batch := []byte("[" + string(raw) + ", " + string(raw2) + "]")
+		got, err = parse(batch)
+		if err != nil || !messagesEqual(got, message{ids: append(want.ids, want2.ids...)}) {
+			t.Fatalf("parse(%s) = %+v, %v", batch, got, err)
+		}
+		if _, err := parse(raw[:len(raw)-1]); !errors.Is(err, errNotJSON) {
+			t.Fatalf("parse(%s) = %v", raw[:len(raw)-1], err)
+		}
+	})
+}
+
+func messagesEqual(a, b message) bool {
+	return strings.Join(a.ids, " ") == strings.Join(b.ids, " ") && a.method == b.method && a.name == b.name &&
+		a.version == b.version && a.cancels == b.cancels
+}
+
+// findID finds a request's id wherever it is among the object's members,
+// whatever the others hold; an object without one, or what is not an
+// object, has none.
+func TestFindID(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		raw, want := drawMessage(t)
+		var w struct{ ID json.RawMessage }
+		_ = json.Unmarshal(raw, &w)
+		got := findID(bytes.NewReader(raw))
+		if compact(got) != compact(w.ID) || (want.ids != nil && compact(got) != want.ids[0]) {
+			t.Fatalf("findID(%s) = %s, want %s", raw, got, w.ID)
+		}
+		cut := rapid.IntRange(0, len(raw)).Draw(t, "cut")
+		if got := findID(bytes.NewReader(raw[:cut])); got != nil && compact(got) != compact(w.ID) {
+			t.Fatalf("findID(%s) = %s", raw[:cut], got)
+		}
+	})
+}
+
+// ascii makes any text printable ASCII, of maxText bytes at most, and
+// keeps printable ASCII as it is.
+func TestASCII(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		s := rapid.OneOf(rapid.String(), rapid.StringN(maxText-2, maxText+2, -1)).Draw(t, "s")
+		if got := ascii(s); got != wantASCII(s) {
+			t.Fatalf("ascii(%q) = %q", s, got)
+		}
+	})
+}
+
+// wantASCII is the first maxText bytes of s, each byte outside ' ' to '~'
+// replaced by ?.
+func wantASCII(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s) && i < maxText; i++ {
+		if s[i] >= ' ' && s[i] <= '~' {
+			b.WriteByte(s[i])
+		} else {
+			b.WriteByte('?')
+		}
+	}
+	return b.String()
+}
+
+// The real server, the SDK's stateless handler as karukan's endpoint is,
+// never finds the headers of a message of 2026-07-28 at odds with its body
+// (-32020), for any method, and any name its client keeps to the header-safe
+// characters.
+func TestTheServerTakesTheHeaders(t *testing.T) {
+	server := sdk.NewServer(&sdk.Implementation{Name: "stub", Version: "1"}, nil)
+	sdk.AddTool(server, &sdk.Tool{Name: "echo"}, func(context.Context, *sdk.CallToolRequest, struct{}) (*sdk.CallToolResult, any, error) {
+		return &sdk.CallToolResult{}, nil, nil
+	})
+	h := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{Stateless: true})
+	rapid.Check(t, func(t *rapid.T) {
+		method := rapid.SampledFrom(methods[1:len(methods)-1]).Draw(t, "method")
+		name := rapid.OneOf(rapid.Just("echo"), rapid.StringMatching(`[A-Za-z0-9_./:-]{1,30}`)).Draw(t, "name")
+		members := map[string]any{"jsonrpc": "2.0", "method": method, "params": map[string]any{
+			"name": name, "uri": name, "arguments": map[string]any{},
+			"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": modern, "io.modelcontextprotocol/clientCapabilities": map[string]any{}},
+		}}
+		if !strings.HasPrefix(method, "notifications/") {
+			members["id"] = 1
+		}
+		raw := encode(t, members)
+		m, err := parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(raw))
+		r.Header = header(m, modern)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if strings.Contains(w.Body.String(), "-32020") {
+			t.Fatalf("%s: %d %s", raw, w.Code, w.Body)
+		}
+	})
+}

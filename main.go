@@ -2,11 +2,16 @@
 // workflows its users define, served over HTTP or HTTPS (internal/api,
 // internal/certs) from PostgreSQL, with tools for AI agents beside the API
 // (internal/mcp).
+//
+// karukan mcp is the same tools for an MCP client that starts a local
+// command: it relays the client's messages on stdio to a karukan's MCP
+// endpoint (internal/relay).
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -21,6 +26,7 @@ import (
 	"github.com/nnaka2992/karukan/internal/certs"
 	"github.com/nnaka2992/karukan/internal/config"
 	"github.com/nnaka2992/karukan/internal/mcp"
+	"github.com/nnaka2992/karukan/internal/relay"
 )
 
 // shutdownTimeout is how long requests under way may take once SIGTERM came.
@@ -28,10 +34,36 @@ const shutdownTimeout = 30 * time.Second
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if err := run(log); err != nil {
-		log.Error("karukan stopped", "error", err)
+	name, start := "karukan", run
+	switch args := os.Args[1:]; {
+	case len(args) == 1 && args[0] == "mcp":
+		name, start = "karukan mcp", relayMCP
+	case len(args) > 0:
+		start = func(*slog.Logger) error {
+			return fmt.Errorf("unknown arguments %q: run karukan, or karukan mcp", args)
+		}
+	}
+	if err := start(log); err != nil {
+		log.Error(name+" stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+// relayMCP relays an MCP client on stdio to the endpoint that
+// KARUKAN_MCP_URL names, until the client closes stdin.
+func relayMCP(log *slog.Logger) error {
+	cfg, err := relay.Load(os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	r, err := relay.New(cfg, log)
+	if err != nil {
+		return err
+	}
+	// A client that went away closed stdout: writing to it fails, and does
+	// not kill the relay.
+	signal.Ignore(syscall.SIGPIPE)
+	return r.Run(context.Background(), os.Stdin, os.Stdout)
 }
 
 func run(log *slog.Logger) error {

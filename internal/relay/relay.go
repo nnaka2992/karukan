@@ -1,0 +1,247 @@
+// Package relay is karukan mcp: an MCP server on stdio, for the clients
+// that start a local command, that relays each message to karukan's MCP
+// endpoint over Streamable HTTP, with the client certificate, and each
+// answer back. It has no tool of its own, so its tools are always the
+// server's.
+//
+// It serves the clients of both eras of the protocol, as the endpoint does
+// (internal/mcp): those of 2026-07-28, whose every request carries its
+// protocol version, and the earlier ones, which begin with initialize. Each
+// message is a POST of its own, with the headers that the protocol
+// requires (header). The endpoint keeps no sessions and sends no requests,
+// so the relay opens no stream of its own.
+//
+// Every request gets one answer: the server's, or else an error that says
+// what failed, such as the TLS handshake. Logs go to stderr; stdout carries
+// nothing but messages.
+package relay
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"sync"
+
+	"github.com/nnaka2992/karukan/internal/mcp"
+)
+
+const (
+	// maxMessage is the most bytes a message from the client may have, as
+	// for the endpoint: beyond, the relay answers it with an error rather
+	// than send it.
+	maxMessage = mcp.MaxBody
+	// maxAnswer is the most bytes a message from the server may have, as
+	// the SDK's client reads them (mcp.DefaultMaxEventSize of the SDK).
+	maxAnswer = 16 << 20
+	// maxText is the most bytes of an error answer's message, which may
+	// quote the body of a refusal.
+	maxText = 512
+)
+
+// The codes of the relay's error answers (JSON-RPC 2.0): a message that
+// is not JSON, one that is too long, and one the server did not answer,
+// in the range for implementations below the protocol's own.
+const (
+	codeParse    = -32700
+	codeTooLong  = -32600
+	codeNoAnswer = -32000
+)
+
+// Relay relays messages between a client and karukan's endpoint.
+type Relay struct {
+	url    string
+	client *http.Client
+	log    *slog.Logger
+}
+
+// New is a relay to the endpoint of cfg, which logs to log. It fails when
+// it cannot load the TLS files, naming their variables.
+func New(cfg Config, log *slog.Logger) (*Relay, error) {
+	client, err := client(cfg, func(err error) {
+		log.Warn("a client certificate file changed and cannot be loaded; the last one loaded stays in use", "error", err)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Relay{url: cfg.URL, client: client, log: log}, nil
+}
+
+// Run relays the client's messages, one per line of in, and writes the
+// answers to out, one per line, until in ends. Each message is sent as
+// soon as it is read, so a slow call holds up no other. Once in ends, Run
+// cancels the requests under way, waits for them to stop, and returns
+// nil; it fails only when in cannot be read.
+func (r *Relay) Run(ctx context.Context, in io.Reader, out io.Writer) error {
+	ctx, cancel := context.WithCancel(ctx)
+	p := &pipe{Relay: r, out: out, underway: map[string]context.CancelFunc{}}
+	defer p.wg.Wait()
+	defer cancel()
+	messages := input{bufio.NewReaderSize(in, 64<<10)}
+	for {
+		raw, id, err := messages.next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if errors.Is(err, errTooLong) {
+			p.tooLong(id)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if len(bytes.TrimSpace(raw)) > 0 {
+			p.dispatch(ctx, raw)
+		}
+	}
+}
+
+// pipe is a run of a relay: what it writes to, the protocol version of
+// the conversation, and the requests under way.
+type pipe struct {
+	*Relay
+	wg sync.WaitGroup
+
+	outMu sync.Mutex
+	out   io.Writer
+
+	mu sync.Mutex
+	// version is the protocol version of the messages that carry none:
+	// initialize's answer's, or the last one a message carried.
+	version string
+	// underway cancels each request under way, by id.
+	underway map[string]context.CancelFunc
+}
+
+// dispatch sends raw, a message from the client, in a goroutine of its own.
+// Its protocol version is decided here, in the order the messages came.
+// notifications/cancelled also cancels the request it names, so that the
+// server ends the call (in HTTP, a request is cancelled by closing it).
+func (p *pipe) dispatch(ctx context.Context, raw []byte) {
+	m, err := parse(raw)
+	if err != nil {
+		p.write(errorAnswer("null", codeParse, err.Error()))
+		return
+	}
+	h := header(m, p.versionOf(m))
+	p.cancel(m.cancels)
+	ctx, stop := p.track(ctx, m.ids)
+	p.wg.Go(func() {
+		defer stop()
+		p.send(ctx, raw, m, h)
+	})
+}
+
+// versionOf is the protocol version m is sent at: none for initialize, which
+// chooses it; the one m carries, which messages after it without one get
+// too; or else the conversation's.
+func (p *pipe) versionOf(m message) string {
+	if m.method == "initialize" {
+		return ""
+	}
+	if m.version != "" {
+		p.setVersion(m.version)
+		return m.version
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.version
+}
+
+func (p *pipe) setVersion(version string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.version = version
+}
+
+// track is ctx, ended also when the client cancels one of the requests
+// ids; stop releases it.
+func (p *pipe) track(ctx context.Context, ids []string) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, id := range ids {
+		p.underway[id] = cancel
+	}
+	return ctx, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for _, id := range ids {
+			delete(p.underway, id)
+		}
+		cancel()
+	}
+}
+
+// cancel cancels the request id, when it is under way.
+func (p *pipe) cancel(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if cancel, ok := p.underway[id]; ok {
+		cancel()
+	}
+}
+
+// send posts raw, the message m, with header h, and relays the server's
+// answer. A request that the answer does not answer gets an error that
+// says why; a notification that the server did not take is logged. Once
+// ctx ended, as when the client cancelled the request or went away, it
+// writes nothing.
+func (p *pipe) send(ctx context.Context, raw []byte, m message, h http.Header) {
+	waiting := map[string]bool{}
+	for _, id := range m.ids {
+		waiting[id] = true
+	}
+	err := p.exchange(ctx, raw, m, h, waiting)
+	if ctx.Err() != nil {
+		return
+	}
+	if err == nil && len(waiting) > 0 {
+		err = errors.New("the server's answer did not answer the request")
+	}
+	if err == nil {
+		return
+	}
+	p.log.Warn("karukan did not answer a message", "method", m.method, "error", err)
+	for _, id := range m.ids {
+		if waiting[id] {
+			p.write(errorAnswer(id, codeNoAnswer, err.Error()))
+		}
+	}
+}
+
+// exchange posts raw and relays the answer.
+func (p *pipe) exchange(ctx context.Context, raw []byte, m message, h http.Header, waiting map[string]bool) error {
+	// Never fails: the URL was checked by Load.
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.url, bytes.NewReader(raw))
+	req.Header = h
+	res, err := p.client.Do(req)
+	if err != nil {
+		return errors.New(describe(err))
+	}
+	defer func() { _ = res.Body.Close() }()
+	return p.relayAnswer(res, m, waiting)
+}
+
+// tooLong answers a message longer than maxMessage, which is not sent, when
+// it gave its id.
+func (p *pipe) tooLong(id json.RawMessage) {
+	p.log.Warn("a message from the client is too long to send", "most", maxMessage)
+	if id != nil {
+		p.write(errorAnswer(compact(id), codeTooLong, fmt.Sprintf("%v: it has more than %d bytes, the most karukan takes", errTooLong, maxMessage)))
+	}
+}
+
+// write writes msg, one line of JSON, to the client.
+func (p *pipe) write(msg []byte) {
+	p.outMu.Lock()
+	defer p.outMu.Unlock()
+	if _, err := p.out.Write(append(msg, '\n')); err != nil {
+		p.log.Warn("cannot write to the client", "error", err)
+	}
+}
