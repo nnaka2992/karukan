@@ -43,6 +43,8 @@ func TestParseKeyRefuses(t *testing.T) {
 		"a\tb":                   "KEY_INVALID",
 		"café":                   "KEY_INVALID",
 		"a\x00":                  "KEY_INVALID",
+		"\x7fk":                  "KEY_INVALID", // first
+		"\x01":                   "KEY_INVALID",
 	} {
 		if key, err := ParseKey(header); code(err) != want || key != "" {
 			t.Errorf("ParseKey(%q) = %q, %v; want %s", header, key, err, want)
