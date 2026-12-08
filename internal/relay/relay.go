@@ -44,13 +44,15 @@ const (
 	maxText = 512
 )
 
-// The codes of the relay's error answers (JSON-RPC 2.0): a message that
-// is not JSON, one that is too long, and one the server did not answer,
-// in the range for implementations below the protocol's own.
+// The codes of the relay's error answers, JSON-RPC 2.0's own: a message
+// that is not JSON (parse error), one that is too long (invalid request),
+// and one the server did not answer (internal error). Not -32000 and up:
+// clients give some of those a meaning, such as the TypeScript SDK's
+// -32000 for a closed connection.
 const (
 	codeParse    = -32700
 	codeTooLong  = -32600
-	codeNoAnswer = -32000
+	codeNoAnswer = -32603
 )
 
 // Relay relays messages between a client and karukan's endpoint.

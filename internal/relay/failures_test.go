@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,27 @@ func TestAFailedRequestIsAnswered(t *testing.T) {
 	}
 	if seen := k.seen.take(); len(seen) != 0 {
 		t.Fatalf("the server took %+v", seen)
+	}
+}
+
+// A redirect is not followed: the message is not sent again elsewhere, and
+// the request gets the redirect as a refusal.
+func TestARedirectIsARefusal(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		elsewhere := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/elsewhere" {
+				elsewhere++
+			}
+			http.Redirect(w, r, "/elsewhere", status)
+		}))
+		c := start(t, Config{URL: server.URL + "/mcp"})
+		isError(t, c.ask(t, toolsList), 1.0, codeNoAnswer, "HTTP "+strconv.Itoa(status)+" "+http.StatusText(status))
+		server.Close()
+		if elsewhere != 0 {
+			t.Fatalf("%d: followed to /elsewhere", status)
+		}
 	}
 }
 

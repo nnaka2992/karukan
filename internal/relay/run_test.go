@@ -174,8 +174,8 @@ func TestABatch(t *testing.T) {
 		got = append(got, lines.Text())
 	}
 	want := []string{
-		`{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"HTTP 503 Service Unavailable"}}`,
-		`{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"HTTP 503 Service Unavailable"}}`,
+		`{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"HTTP 503 Service Unavailable"}}`,
+		`{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"HTTP 503 Service Unavailable"}}`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("answered %q", got)

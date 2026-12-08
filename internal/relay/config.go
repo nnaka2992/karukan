@@ -88,7 +88,14 @@ func client(cfg Config, failed func(error)) (*http.Client, error) {
 	transport.TLSClientConfig = config
 	transport.Protocols = new(http.Protocols)
 	transport.Protocols.SetHTTP1(true)
-	return &http.Client{Transport: transport}, nil
+	return &http.Client{Transport: transport, CheckRedirect: refuseRedirects}, nil
+}
+
+// refuseRedirects keeps a redirect as the answer, which is then a refusal:
+// to follow it would send the message again to another URL, or, for 301
+// and 302, turn the POST into a GET.
+func refuseRedirects(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 // loadPair is the certificate of a certificate file's and a key file's
