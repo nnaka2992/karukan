@@ -1,0 +1,18 @@
+# The queries (db/queries), typed against the migrations (db/migrations) and
+# generated into internal/store: sqlc generate. scripts/check.sh checks that
+# the generated code is up to date (sqlc diff).
+version: "2"
+sql:
+  - engine: postgresql
+    schema: db/migrations
+    queries: db/queries
+    gen:
+      go:
+        package: store
+        out: internal/store
+        sql_package: pgx/v5
+        # Every method takes the connection or transaction it runs on.
+        emit_methods_with_db_argument: true
+        # No table or enum types the queries do not use: their generated
+        # methods would be statements no test runs.
+        omit_unused_structs: true

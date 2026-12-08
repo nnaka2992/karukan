@@ -1,0 +1,1576 @@
+# karukan's HTTP API, as OpenAPI 3.1. internal/api's contract tests check
+# every request and response of the API tests against it, and that its
+# paths and methods are the server's routes.
+openapi: "3.1.1"
+info:
+  title: karukan
+  version: "1"
+  description: "The HTTP API of karukan, a workflow-rule engine for kanban boards. docs/api.md describes the conventions of all endpoints, and docs/concepts.md the model and the rules. The examples of requests were recorded from a running karukan."
+jsonSchemaDialect: "https://json-schema.org/draft/2020-12/schema"
+security:
+  - {mutualTLS: []}
+  - {}
+tags:
+  - {name: Content schemas}
+  - {name: Documents}
+  - {name: Workflows}
+  - {name: Projects}
+  - {name: Tasks}
+  - {name: WIP}
+paths:
+  /content-schemas:
+    post:
+      tags: [Content schemas]
+      summary: Register a content schema
+      description: Registers a JSON Schema 2020-12 schema for documents that attach to one kind of record. A content schema never changes.
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ContentSchemaRequest"}
+            examples:
+              task:
+                summary: "A schema for tasks' documents"
+                value:
+                  target: task
+                  schema:
+                    $schema: "https://json-schema.org/draft/2020-12/schema"
+                    type: object
+                    properties:
+                      title: {type: string, minLength: 1}
+                    required: [title]
+                    additionalProperties: false
+      responses:
+        "201":
+          description: The schema was registered.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Created"}
+        "400": {$ref: "#/components/responses/WriteBadRequest"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/KeyReused"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /content-schemas/{schema}:
+    get:
+      tags: [Content schemas]
+      summary: Get a content schema
+      description: Returns a content schema.
+      parameters:
+        - {$ref: "#/components/parameters/Schema"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ContentSchema"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /documents/{document}:
+    get:
+      tags: [Documents]
+      summary: Get a document
+      description: "Returns a document's content and its content schema's id."
+      parameters:
+        - {$ref: "#/components/parameters/Document"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Document"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /workflows:
+    post:
+      tags: [Workflows]
+      summary: Create a workflow
+      description: "Creates a workflow, with the documents the request creates for it. Send `{}` for none."
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DocumentsRequest"}
+            examples:
+              documents:
+                summary: With a document
+                value:
+                  documents:
+                    - ref: about
+                      schema_id: "01a250f4-1f49-7cfe-8cff-994d9525cdcb"
+                      content: {name: Software delivery}
+      responses:
+        "201":
+          description: The workflow was created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Created"}
+        "400": {$ref: "#/components/responses/WriteBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/KeyReused"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /workflows/{workflow}:
+    get:
+      tags: [Workflows]
+      summary: Get a workflow
+      description: "Returns a workflow's documents and its versions, oldest first."
+      parameters:
+        - {$ref: "#/components/parameters/Workflow"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Workflow"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /workflows/{workflow}/documents:
+    post:
+      tags: [Workflows]
+      summary: Attach documents to a workflow
+      description: Creates documents and attaches them to a workflow.
+      parameters:
+        - {$ref: "#/components/parameters/Workflow"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AttachDocumentsRequest"}
+            examples:
+              rename:
+                summary: A new name
+                value:
+                  documents:
+                    - ref: renamed
+                      schema_id: "01a250f4-1f49-7cfe-8cff-994d9525cdcb"
+                      content: {name: Product delivery}
+      responses:
+        "201":
+          description: The documents were attached.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Attached"}
+        "400": {$ref: "#/components/responses/WriteBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/KeyReused"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /workflows/{workflow}/versions:
+    post:
+      tags: [Workflows]
+      summary: Register a version
+      description: "Registers a new version of a workflow, whole. karukan checks R2 and R3 and refuses the registration with 422 when either is broken. A version never changes."
+      parameters:
+        - {$ref: "#/components/parameters/Workflow"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/VersionRequest"}
+            examples:
+              first:
+                summary: A first version
+                value:
+                  states:
+                    - {ref: todo, name: To do}
+                    - {ref: doing, name: In progress}
+                    - {ref: blocked, name: Blocked}
+                    - {ref: review, name: In review}
+                    - {ref: done, name: Done}
+                  initial_state: todo
+                  transitions:
+                    - [todo, doing]
+                    - [doing, blocked]
+                    - [blocked, doing]
+                    - [doing, review]
+                    - [review, doing]
+                    - [review, done]
+                  conditions:
+                    - {state: doing, relation: dependency}
+                    - {state: done, relation: child}
+                  blocked_states: [blocked]
+                  finished_states: [done]
+                  wip_states: [doing, review]
+                  max_depth: 2
+                  sibling_only_dependencies: true
+                  documents:
+                    - ref: notes
+                      schema_id: "01a250f4-1ff9-7742-b64d-ebe2ba08c287"
+                      content: {notes: First version}
+      responses:
+        "201":
+          description: The version was registered.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Registered"}
+        "400": {$ref: "#/components/responses/WriteBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/RulesOrKeyReused"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /workflows/{workflow}/versions/{version}:
+    get:
+      tags: [Workflows]
+      summary: Get a version
+      description: "Returns a version's whole definition, with every state named by its id."
+      parameters:
+        - {$ref: "#/components/parameters/Workflow"}
+        - {$ref: "#/components/parameters/Version"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Version"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /workflows/{workflow}/versions/{version}/documents:
+    post:
+      tags: [Workflows]
+      summary: Attach documents to a version
+      description: Creates documents and attaches them to a version.
+      parameters:
+        - {$ref: "#/components/parameters/Workflow"}
+        - {$ref: "#/components/parameters/Version"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AttachDocumentsRequest"}
+            examples:
+              notes:
+                summary: Notes
+                value:
+                  documents:
+                    - ref: changelog
+                      schema_id: "01a250f4-1ff9-7742-b64d-ebe2ba08c287"
+                      content: {notes: Review is required before done}
+      responses:
+        "201":
+          description: The documents were attached.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Attached"}
+        "400": {$ref: "#/components/responses/WriteBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/KeyReused"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects:
+    post:
+      tags: [Projects]
+      summary: Create a project
+      description: "Creates a project, with the documents the request creates for it. Send `{}` for none."
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DocumentsRequest"}
+            examples:
+              documents:
+                summary: With a document
+                value:
+                  documents:
+                    - ref: about
+                      schema_id: "01a250f4-20c1-7988-a113-83ec53c2bd18"
+                      content: {name: Website}
+      responses:
+        "201":
+          description: The project was created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Created"}
+        "400": {$ref: "#/components/responses/WriteBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/KeyReused"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/{project}:
+    get:
+      tags: [Projects]
+      summary: Get a project
+      description: "Returns a project's documents."
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Project"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/{project}/changes:
+    post:
+      tags: [Projects]
+      summary: Apply changes to a project
+      description: "Applies operations to a project's tasks, in order, in one transaction. karukan checks the rules of each operation as it applies the operation. It checks W4, W5, and CYCLE on the result. It writes every record, or refuses the request with every violation and writes nothing."
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ChangesRequest"}
+            examples:
+              create:
+                summary: "Three tasks, a subtask and a dependency"
+                value:
+                  documents:
+                    - ref: d1
+                      schema_id: "01a250f4-1e75-788d-bc07-760114e67a4d"
+                      content: {title: Design the API}
+                    - ref: d2
+                      schema_id: "01a250f4-1e75-788d-bc07-760114e67a4d"
+                      content: {title: Implement the API}
+                    - ref: d3
+                      schema_id: "01a250f4-1e75-788d-bc07-760114e67a4d"
+                      content: {title: Write the handlers}
+                  operations:
+                    - {op: create_task, ref: design, version: "01a250f4-27e2-79b8-b7d7-d86cc37d5cdd", documents: [d1]}
+                    - {op: create_task, ref: build, version: "01a250f4-27e2-79b8-b7d7-d86cc37d5cdd", documents: [d2]}
+                    - {op: add_dependency, task: build, depends_on: design}
+                    - op: create_task
+                      ref: handlers
+                      version: "01a250f4-27e2-79b8-b7d7-d86cc37d5cdd"
+                      parent: build
+                      documents: [d3]
+      responses:
+        "200":
+          description: Every operation was applied.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ChangesResponse"}
+        "400": {$ref: "#/components/responses/WriteBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/RulesOrKeyReused"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/{project}/tasks:
+    get:
+      tags: [Tasks]
+      summary: List tasks
+      description: "Lists a project's tasks, oldest first, a page at a time, each with its current version and state."
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+        - name: state
+          in: query
+          allowEmptyValue: true
+          description: Keeps only the tasks whose current state this is. An empty value counts as absent.
+          schema: {$ref: "#/components/schemas/Id"}
+        - {$ref: "#/components/parameters/PageSize"}
+        - {$ref: "#/components/parameters/PageToken"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TaskList"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/{project}/ready-tasks:
+    get:
+      tags: [Tasks]
+      summary: List ready tasks
+      description: "Lists the ids of the ready tasks, oldest first, a page at a time. A ready task is in the initial state of its current version. Each of its dependencies is in a finished state of its own current version."
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+        - {$ref: "#/components/parameters/PageSize"}
+        - {$ref: "#/components/parameters/PageToken"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ReadyTasks"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/{project}/tasks/{task}:
+    get:
+      tags: [Tasks]
+      summary: Get a task
+      description: Returns a task as it is now.
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+        - {$ref: "#/components/parameters/Task"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Task"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/{project}/tasks/{task}/statuses:
+    get:
+      tags: [Tasks]
+      summary: "List a task's status history"
+      description: "Lists a task's status rows, oldest first, a page at a time."
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+        - {$ref: "#/components/parameters/Task"}
+        - {$ref: "#/components/parameters/PageSize"}
+        - {$ref: "#/components/parameters/PageToken"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StatusList"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/{project}/tasks/{task}/waits:
+    get:
+      tags: [Tasks]
+      summary: "List a task's waits"
+      description: "Lists a task's waits, oldest first, a page at a time."
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+        - {$ref: "#/components/parameters/Task"}
+        - {$ref: "#/components/parameters/PageSize"}
+        - {$ref: "#/components/parameters/PageToken"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WaitList"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/{project}/tasks/{task}/dependency-changes:
+    get:
+      tags: [Tasks]
+      summary: "List a task's dependency changes"
+      description: "Lists the additions and removals of the task's own dependencies, oldest first, a page at a time."
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+        - {$ref: "#/components/parameters/Task"}
+        - {$ref: "#/components/parameters/PageSize"}
+        - {$ref: "#/components/parameters/PageToken"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DependencyChangeList"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/{project}/tasks/{task}/documents:
+    get:
+      tags: [Tasks]
+      summary: "List a task's documents"
+      description: "Lists the documents attached to the task itself, in the order of their ids, a page at a time."
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+        - {$ref: "#/components/parameters/Task"}
+        - {$ref: "#/components/parameters/PageSize"}
+        - {$ref: "#/components/parameters/PageToken"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DocumentList"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/{project}/wip-limits:
+    post:
+      tags: [WIP]
+      summary: "Set a project's WIP limit"
+      description: Sets the most tasks of the project that may be in a WIP state. The latest limit is in force.
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WIPLimitRequest"}
+            examples:
+              one:
+                summary: A limit of 1
+                value: {max_wip: 1}
+      responses:
+        "201":
+          description: The limit was set.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Created"}
+        "400": {$ref: "#/components/responses/WriteBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/KeyReused"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /wip-limits:
+    post:
+      tags: [WIP]
+      summary: Set the global WIP limit
+      description: Sets the most tasks of the whole installation that may be in a WIP state. The latest limit is in force.
+      parameters:
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/WIPLimitRequest"}
+            examples:
+              one:
+                summary: A limit of 1
+                value: {max_wip: 1}
+      responses:
+        "201":
+          description: The limit was set.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Created"}
+        "400": {$ref: "#/components/responses/WriteBadRequest"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/KeyReused"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/{project}/wip:
+    get:
+      tags: [WIP]
+      summary: "Get a project's WIP"
+      description: "Returns a project's WIP count and limit."
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WIP"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /wip:
+    get:
+      tags: [WIP]
+      summary: Get the global WIP
+      description: Returns the WIP count and limit of the whole installation.
+      parameters: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WIP"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+components:
+  schemas:
+    Id:
+      type: string
+      pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      description: "A record's id: a UUID, which karukan makes as a UUIDv7. Requests may write it in either case."
+    Ref:
+      type: string
+      minLength: 1
+      description: "A name that a request gives to a record it creates, so that other parts of the same request can refer to it. Refs are not stored."
+    TaskOrStateRef:
+      allOf:
+        - {$ref: "#/components/schemas/Ref"}
+        - not: {pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"}
+      description: "The ref of a task or a state. It must not read as a UUID, which karukan would take for an id (BAD_REF)."
+    TaskKey:
+      type: string
+      minLength: 1
+      description: "A task: its id, or the ref of a `create_task` earlier in the same request."
+    StateKey:
+      type: string
+      minLength: 1
+      description: "A state of the version being registered: a new state's ref, or a carried-over state's id."
+    Target: {type: string, enum: [workflow, version, project, task, status, wait, wait_close, dependency_change]}
+    DocumentInput:
+      type: object
+      properties:
+        ref:
+          $ref: "#/components/schemas/Ref"
+          description: "The document's name in the request, unique among its documents."
+        schema_id:
+          $ref: "#/components/schemas/Id"
+          description: The content schema the document follows. Its target must be the kind of record the document attaches to.
+        content: {description: "The document, valid against its content schema."}
+      required: [ref, schema_id, content]
+      additionalProperties: false
+      description: A document that the request creates and attaches.
+    DocumentsInput:
+      type: array
+      items: {$ref: "#/components/schemas/DocumentInput"}
+      maxItems: 100
+      description: "Documents to create, at most 100 in one request."
+    DocumentIds:
+      type: object
+      additionalProperties: {$ref: "#/components/schemas/Id"}
+      description: "The ids of the documents the request created, by their refs."
+    DocumentsRequest:
+      type: object
+      properties:
+        documents:
+          anyOf:
+            - {$ref: "#/components/schemas/DocumentsInput"}
+            - {type: "null"}
+      additionalProperties: false
+      description: Documents for the record the request creates.
+    AttachDocumentsRequest:
+      type: object
+      properties:
+        documents: {$ref: "#/components/schemas/DocumentsInput", minItems: 1}
+      required: [documents]
+      additionalProperties: false
+      description: "Documents to create and attach, at least one (NO_DOCUMENTS)."
+    Created:
+      type: object
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        documents: {$ref: "#/components/schemas/DocumentIds"}
+      required: [id]
+      additionalProperties: false
+      description: "A created record's id, and the ids of the documents the request created, which is left out when it created none."
+    Attached:
+      type: object
+      properties:
+        documents: {$ref: "#/components/schemas/DocumentIds"}
+      required: [documents]
+      additionalProperties: false
+    ContentSchemaRequest:
+      type: object
+      properties:
+        target: {$ref: "#/components/schemas/Target"}
+        schema:
+          type: [object, boolean]
+          description: "A JSON Schema 2020-12 schema. `$schema`, where present, is `https://json-schema.org/draft/2020-12/schema`. `$ref` refers to nothing outside the schema. With every `$ref` followed, the schema has at most 5000 subschemas (SCHEMA_TOO_COMPLEX). `format` is not validated. `pattern` uses the RE2 syntax of Go."
+      required: [target, schema]
+      additionalProperties: false
+    ContentSchema:
+      type: object
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        target: {$ref: "#/components/schemas/Target"}
+        schema:
+          type: [object, boolean]
+          description: "The schema as PostgreSQL's jsonb stores it: the order of an object's members and whitespace are not kept."
+      required: [id, target, schema]
+      additionalProperties: false
+    Document:
+      type: object
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        schema_id: {$ref: "#/components/schemas/Id"}
+        content: {description: The document as it was created.}
+      required: [id, schema_id, content]
+      additionalProperties: false
+    Workflow:
+      type: object
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        documents:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+          description: "The workflow's documents, by id."
+        versions:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+          description: "The workflow's versions, oldest first."
+      required: [id, documents, versions]
+      additionalProperties: false
+    StateInput:
+      description: "A state of the version. A new state has a ref. A state of an earlier version of the workflow has its id, which it keeps. Names are unique in a version, and at most 1000 bytes of UTF-8 (BAD_STATE)."
+      oneOf:
+        - type: object
+          properties:
+            ref: {$ref: "#/components/schemas/TaskOrStateRef"}
+            name: {type: string, minLength: 1, maxLength: 1000}
+          required: [ref, name]
+          additionalProperties: false
+        - type: object
+          properties:
+            id: {$ref: "#/components/schemas/Id"}
+            name: {type: string, minLength: 1, maxLength: 1000}
+          required: [id, name]
+          additionalProperties: false
+    Relation: {type: string, enum: [dependency, child]}
+    ConditionInput:
+      type: object
+      properties:
+        state: {$ref: "#/components/schemas/StateKey"}
+        relation: {$ref: "#/components/schemas/Relation"}
+      required: [state, relation]
+      additionalProperties: false
+      description: "While a task is in `state`, every task of `relation` must be in a finished state of its own current version (W4)."
+    StateKeys:
+      type: array
+      items: {$ref: "#/components/schemas/StateKey"}
+      uniqueItems: true
+    VersionRequest:
+      type: object
+      properties:
+        states:
+          type: array
+          items: {$ref: "#/components/schemas/StateInput"}
+          minItems: 1
+          maxItems: 256
+          description: "The states, at least one (NO_STATES) and at most 256 (TOO_MANY_STATES)."
+        initial_state: {$ref: "#/components/schemas/StateKey"}
+        transitions:
+          anyOf:
+            - type: array
+              maxItems: 4096
+              uniqueItems: true
+              items:
+                type: array
+                prefixItems:
+                  - {$ref: "#/components/schemas/StateKey"}
+                  - {$ref: "#/components/schemas/StateKey"}
+                minItems: 2
+                maxItems: 2
+            - {type: "null"}
+          description: "The allowed moves, as `[from, to]` pairs, at most 4096 (TOO_MANY_TRANSITIONS)."
+        conditions:
+          anyOf:
+            - type: array
+              items: {$ref: "#/components/schemas/ConditionInput"}
+              uniqueItems: true
+            - {type: "null"}
+        blocked_states:
+          anyOf:
+            - {$ref: "#/components/schemas/StateKeys"}
+            - {type: "null"}
+          description: The states in which a task waits. Each needs a transition to a state that is not blocked (R2).
+        finished_states:
+          anyOf:
+            - {$ref: "#/components/schemas/StateKeys"}
+            - {type: "null"}
+          description: The states in which the work is finished. Every state must reach one by transitions (R3).
+        wip_states:
+          anyOf:
+            - {$ref: "#/components/schemas/StateKeys"}
+            - {type: "null"}
+        max_depth:
+          anyOf:
+            - {type: integer, minimum: 1, maximum: 2147483647}
+            - {type: "null"}
+          description: "The deepest a task of this version may be created, counting a task without a parent as 1. Absent for no limit."
+        sibling_only_dependencies:
+          anyOf:
+            - {type: boolean, default: false}
+            - {type: "null"}
+        documents:
+          anyOf:
+            - {$ref: "#/components/schemas/DocumentsInput"}
+            - {type: "null"}
+      required: [states, initial_state]
+      additionalProperties: false
+    Registered:
+      type: object
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        states:
+          type: object
+          additionalProperties: {$ref: "#/components/schemas/Id"}
+          description: "The ids of the version's new states, by their refs."
+        documents: {$ref: "#/components/schemas/DocumentIds"}
+      required: [id, states]
+      additionalProperties: false
+    Version:
+      type: object
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        workflow: {$ref: "#/components/schemas/Id"}
+        initial_state: {$ref: "#/components/schemas/Id"}
+        states:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {$ref: "#/components/schemas/Id"}
+              name: {type: string}
+            required: [id, name]
+            additionalProperties: false
+          description: "The states and their names in this version, ordered by id."
+        transitions:
+          type: array
+          items:
+            type: array
+            prefixItems:
+              - {$ref: "#/components/schemas/Id"}
+              - {$ref: "#/components/schemas/Id"}
+            minItems: 2
+            maxItems: 2
+          description: "Ordered by their `from` and then their `to` state."
+        conditions:
+          type: array
+          items:
+            type: object
+            properties:
+              state: {$ref: "#/components/schemas/Id"}
+              relation: {$ref: "#/components/schemas/Relation"}
+            required: [state, relation]
+            additionalProperties: false
+          description: Ordered by state and then relation.
+        blocked_states:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+        finished_states:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+        wip_states:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+        max_depth: {type: [integer, "null"], description: "`null` when the depth has no limit."}
+        sibling_only_dependencies: {type: boolean}
+        documents:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+      required:
+        - id
+        - workflow
+        - initial_state
+        - states
+        - transitions
+        - conditions
+        - blocked_states
+        - finished_states
+        - wip_states
+        - max_depth
+        - sibling_only_dependencies
+        - documents
+      additionalProperties: false
+    Project:
+      type: object
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        documents:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+      required: [id, documents]
+      additionalProperties: false
+    ChangesRequest:
+      type: object
+      properties:
+        documents:
+          anyOf:
+            - {$ref: "#/components/schemas/DocumentsInput"}
+            - {type: "null"}
+          description: Documents that the operations attach. Each must be attached by at least one operation (DOCUMENT_UNUSED).
+        operations:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: "The operations, applied in order: at least one (NO_OPERATIONS), and at most KARUKAN_MAX_OPERATIONS, 100 by default (TOO_MANY_OPERATIONS). A request has at most one `transition` or `move_version` per task (MULTIPLE_STATE_OPS) and one dependency change per pair of tasks (MULTIPLE_DEPENDENCY_CHANGES)."
+          items: {$ref: "#/components/schemas/Operation"}
+      required: [operations]
+      additionalProperties: false
+    OperationDocuments:
+      type: array
+      items: {$ref: "#/components/schemas/Ref"}
+      uniqueItems: true
+      description: "Refs of the request's documents to attach to what the operation writes."
+    Operation:
+      oneOf:
+        - {$ref: "#/components/schemas/CreateTask"}
+        - {$ref: "#/components/schemas/Transition"}
+        - {$ref: "#/components/schemas/MoveVersion"}
+        - {$ref: "#/components/schemas/OpenWait"}
+        - {$ref: "#/components/schemas/CloseWait"}
+        - {$ref: "#/components/schemas/AddDependency"}
+        - {$ref: "#/components/schemas/RemoveDependency"}
+        - {$ref: "#/components/schemas/AttachDocuments"}
+      discriminator:
+        propertyName: op
+        mapping:
+          create_task: "#/components/schemas/CreateTask"
+          transition: "#/components/schemas/Transition"
+          move_version: "#/components/schemas/MoveVersion"
+          open_wait: "#/components/schemas/OpenWait"
+          close_wait: "#/components/schemas/CloseWait"
+          add_dependency: "#/components/schemas/AddDependency"
+          remove_dependency: "#/components/schemas/RemoveDependency"
+          attach_documents: "#/components/schemas/AttachDocuments"
+    CreateTask:
+      type: object
+      properties:
+        op: {const: create_task}
+        ref: {$ref: "#/components/schemas/TaskOrStateRef"}
+        version: {$ref: "#/components/schemas/Id"}
+        parent:
+          anyOf:
+            - {$ref: "#/components/schemas/TaskKey"}
+            - {type: "null"}
+        documents:
+          anyOf:
+            - {$ref: "#/components/schemas/OperationDocuments"}
+            - {type: "null"}
+      required: [op, ref, version]
+      additionalProperties: false
+      description: "Creates a task in the initial state of `version`, and its first status row. Its documents attach to the task or to the status row, by their schemas' targets."
+    Transition:
+      type: object
+      properties:
+        op: {const: transition}
+        task: {$ref: "#/components/schemas/TaskKey"}
+        to_state: {$ref: "#/components/schemas/Id"}
+        documents:
+          anyOf:
+            - {$ref: "#/components/schemas/OperationDocuments"}
+            - {type: "null"}
+      required: [op, task, to_state]
+      additionalProperties: false
+      description: "Moves a task to another state of its current version: a new status row."
+    MoveVersion:
+      type: object
+      properties:
+        op: {const: move_version}
+        task: {$ref: "#/components/schemas/TaskKey"}
+        version: {$ref: "#/components/schemas/Id"}
+        to_state:
+          anyOf:
+            - {$ref: "#/components/schemas/Id"}
+            - {type: "null"}
+        documents:
+          anyOf:
+            - {$ref: "#/components/schemas/OperationDocuments"}
+            - {type: "null"}
+      required: [op, task, version]
+      additionalProperties: false
+      description: "Moves a task to another version of its workflow: a new status row. Without `to_state`, the task keeps its state."
+    OpenWait:
+      type: object
+      properties:
+        op: {const: open_wait}
+        task: {$ref: "#/components/schemas/TaskKey"}
+        documents:
+          anyOf:
+            - {$ref: "#/components/schemas/OperationDocuments"}
+            - {type: "null"}
+      required: [op, task]
+      additionalProperties: false
+    CloseWait:
+      type: object
+      properties:
+        op: {const: close_wait}
+        task: {$ref: "#/components/schemas/TaskKey"}
+        wait: {$ref: "#/components/schemas/Id"}
+        documents:
+          anyOf:
+            - {$ref: "#/components/schemas/OperationDocuments"}
+            - {type: "null"}
+      required: [op, task, wait]
+      additionalProperties: false
+    AddDependency:
+      type: object
+      properties:
+        op: {const: add_dependency}
+        task: {$ref: "#/components/schemas/TaskKey"}
+        depends_on: {$ref: "#/components/schemas/TaskKey"}
+        documents:
+          anyOf:
+            - {$ref: "#/components/schemas/OperationDocuments"}
+            - {type: "null"}
+      required: [op, task, depends_on]
+      additionalProperties: false
+    RemoveDependency:
+      type: object
+      properties:
+        op: {const: remove_dependency}
+        task: {$ref: "#/components/schemas/TaskKey"}
+        depends_on: {$ref: "#/components/schemas/TaskKey"}
+        documents:
+          anyOf:
+            - {$ref: "#/components/schemas/OperationDocuments"}
+            - {type: "null"}
+      required: [op, task, depends_on]
+      additionalProperties: false
+    AttachDocuments:
+      type: object
+      properties:
+        op: {const: attach_documents}
+        target:
+          type: object
+          properties:
+            kind: {type: string, enum: [project, task, status, wait, wait_close, dependency_change]}
+            id:
+              type: string
+              minLength: 1
+              description: "The id of the record, as a response or a read gave it (BAD_ID). A task can also be named by the ref of an earlier `create_task` in the request."
+          required: [kind, id]
+          additionalProperties: false
+          description: A record of the project in the path (RECORD_NOT_FOUND). Workflows and versions are not targets (BAD_TARGET).
+          if:
+            properties:
+              kind: {const: task}
+          then:
+            properties:
+              id: {$ref: "#/components/schemas/TaskKey"}
+          else:
+            properties:
+              id: {$ref: "#/components/schemas/Id"}
+        documents: {$ref: "#/components/schemas/OperationDocuments", minItems: 1}
+      required: [op, target, documents]
+      additionalProperties: false
+      description: Attaches documents to an existing record of the project.
+    Result:
+      type: object
+      properties:
+        op: {type: integer, minimum: 0, description: "The operation's index in the request."}
+        task: {$ref: "#/components/schemas/Id", description: "The task a `create_task` created."}
+        status:
+          $ref: "#/components/schemas/Id"
+          description: "The status row a `create_task`, `transition` or `move_version` wrote."
+        wait: {$ref: "#/components/schemas/Id", description: "The wait an `open_wait` opened."}
+        wait_close: {$ref: "#/components/schemas/Id", description: "The closing a `close_wait` wrote."}
+        dependency_change:
+          $ref: "#/components/schemas/Id"
+          description: "The dependency change an `add_dependency` or `remove_dependency` wrote."
+      required: [op]
+      additionalProperties: false
+      description: "The records one operation wrote. `attach_documents` writes none."
+    ChangesResponse:
+      type: object
+      properties:
+        documents: {$ref: "#/components/schemas/DocumentIds"}
+        results:
+          type: array
+          items: {$ref: "#/components/schemas/Result"}
+          description: "One result for each operation, in order."
+      required: [results]
+      additionalProperties: false
+    NextPageToken: {type: string, description: "Present when there is a next page: send it as `page_token`."}
+    TaskItem:
+      type: object
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        workflow: {$ref: "#/components/schemas/Id"}
+        version: {$ref: "#/components/schemas/Id"}
+        state: {$ref: "#/components/schemas/Id"}
+        parent:
+          oneOf:
+            - {$ref: "#/components/schemas/Id"}
+            - {type: "null"}
+        has_open_wait: {type: boolean}
+      required: [id, workflow, version, state, parent, has_open_wait]
+      additionalProperties: false
+    TaskList:
+      type: object
+      properties:
+        tasks:
+          type: array
+          items: {$ref: "#/components/schemas/TaskItem"}
+        next_page_token: {$ref: "#/components/schemas/NextPageToken"}
+      required: [tasks]
+      additionalProperties: false
+    ReadyTasks:
+      type: object
+      properties:
+        tasks:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+          description: "The ready tasks, oldest first."
+        next_page_token: {$ref: "#/components/schemas/NextPageToken"}
+      required: [tasks]
+      additionalProperties: false
+    Task:
+      type: object
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        workflow: {$ref: "#/components/schemas/Id"}
+        status: {$ref: "#/components/schemas/Id", description: "The task's latest status row."}
+        version: {$ref: "#/components/schemas/Id"}
+        state: {$ref: "#/components/schemas/Id"}
+        parent:
+          oneOf:
+            - {$ref: "#/components/schemas/Id"}
+            - {type: "null"}
+        children:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+        dependencies:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+          description: "The tasks it depends on now, ordered by id."
+        dependents:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+          description: "The tasks that depend on it now, ordered by id."
+        open_waits:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+        documents:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+      required:
+        - id
+        - workflow
+        - status
+        - version
+        - state
+        - parent
+        - children
+        - dependencies
+        - dependents
+        - open_waits
+        - documents
+      additionalProperties: false
+    StatusList:
+      type: object
+      properties:
+        statuses:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {$ref: "#/components/schemas/Id"}
+              version: {$ref: "#/components/schemas/Id"}
+              state: {$ref: "#/components/schemas/Id"}
+              documents:
+                type: array
+                items: {$ref: "#/components/schemas/Id"}
+                description: "The status row's documents."
+            required: [id, version, state, documents]
+            additionalProperties: false
+        next_page_token: {$ref: "#/components/schemas/NextPageToken"}
+      required: [statuses]
+      additionalProperties: false
+    WaitList:
+      type: object
+      properties:
+        waits:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {$ref: "#/components/schemas/Id"}
+              documents:
+                type: array
+                items: {$ref: "#/components/schemas/Id"}
+              closed: {type: boolean}
+              wait_close:
+                oneOf:
+                  - {$ref: "#/components/schemas/Id"}
+                  - {type: "null"}
+                description: "The wait's closing, or `null` while it is open."
+              wait_close_documents:
+                type: array
+                items: {$ref: "#/components/schemas/Id"}
+            required: [id, documents, closed, wait_close, wait_close_documents]
+            additionalProperties: false
+        next_page_token: {$ref: "#/components/schemas/NextPageToken"}
+      required: [waits]
+      additionalProperties: false
+    DependencyChangeList:
+      type: object
+      properties:
+        dependency_changes:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {$ref: "#/components/schemas/Id"}
+              depends_on: {$ref: "#/components/schemas/Id"}
+              change: {type: string, enum: [add, remove]}
+              documents:
+                type: array
+                items: {$ref: "#/components/schemas/Id"}
+            required: [id, depends_on, change, documents]
+            additionalProperties: false
+        next_page_token: {$ref: "#/components/schemas/NextPageToken"}
+      required: [dependency_changes]
+      additionalProperties: false
+    DocumentList:
+      type: object
+      properties:
+        documents:
+          type: array
+          items: {$ref: "#/components/schemas/Document"}
+        next_page_token: {$ref: "#/components/schemas/NextPageToken"}
+      required: [documents]
+      additionalProperties: false
+    WIPLimitRequest:
+      type: object
+      properties:
+        max_wip:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+          description: The most tasks that may be in a WIP state (BAD_MAX_WIP). 0 stops new work from starting.
+      required: [max_wip]
+      additionalProperties: false
+    WIP:
+      type: object
+      properties:
+        count:
+          type: integer
+          minimum: 0
+          description: The tasks whose current state is a WIP state of their current version.
+        limit: {type: [integer, "null"], description: "The limit in force, or `null` when none is set."}
+      required: [count, limit]
+      additionalProperties: false
+    InvalidRequest:
+      type: object
+      properties:
+        type: {const: /problems/invalid-request}
+        title: {const: The request is invalid}
+        status: {const: 400}
+        detail: {type: string}
+        code:
+          type: string
+          enum:
+            - BAD_CONDITION
+            - BAD_ID
+            - BAD_JSON
+            - BAD_MAX_DEPTH
+            - BAD_MAX_WIP
+            - BAD_OPERATION
+            - BAD_PAGE_SIZE
+            - BAD_PAGE_TOKEN
+            - BAD_QUERY
+            - BAD_REF
+            - BAD_RELATION
+            - BAD_STATE
+            - BAD_TARGET
+            - BAD_TRANSITION
+            - DOCUMENT_INVALID
+            - DOCUMENT_TARGET_MISMATCH
+            - DOCUMENT_UNUSED
+            - DUPLICATE_REF
+            - MISSING_FIELD
+            - MULTIPLE_DEPENDENCY_CHANGES
+            - MULTIPLE_STATE_OPS
+            - NO_DOCUMENTS
+            - NO_OPERATIONS
+            - NO_STATES
+            - SCHEMA_INVALID
+            - SCHEMA_TOO_COMPLEX
+            - STATE_NOT_IN_WORKFLOW
+            - TOO_MANY_DOCUMENTS
+            - TOO_MANY_OPERATIONS
+            - TOO_MANY_STATES
+            - TOO_MANY_TRANSITIONS
+            - UNKNOWN_DOCUMENT_REF
+            - UNKNOWN_OPERATION
+            - UNKNOWN_REF
+            - UNKNOWN_STATE
+            - VERSION_NOT_IN_WORKFLOW
+        op: {type: integer, minimum: 0}
+      required: [type, title, status, detail, code]
+      additionalProperties: false
+      description: "The request is wrong in itself, or names stored records that do not fit together."
+    InvalidKey:
+      type: object
+      properties:
+        type: {const: /problems/idempotency-key}
+        title: {const: The idempotency key is invalid}
+        status: {const: 400}
+        detail: {type: string}
+        code: {type: string, enum: [KEY_MISSING, KEY_NOT_UUIDV7, KEY_OUT_OF_WINDOW]}
+      required: [type, title, status, detail, code]
+      additionalProperties: false
+      description: "The Idempotency-Key header is missing or is not a UUIDv7. Or the key is new, and its time is more than 5 minutes away from the database's clock."
+    NotFound:
+      type: object
+      properties:
+        type: {const: /problems/not-found}
+        title: {const: Not found}
+        status: {const: 404}
+        detail: {type: string}
+        code:
+          type: string
+          enum:
+            - DOCUMENT_NOT_FOUND
+            - PROJECT_NOT_FOUND
+            - RECORD_NOT_FOUND
+            - ROUTE_NOT_FOUND
+            - SCHEMA_NOT_FOUND
+            - TASK_NOT_FOUND
+            - VERSION_NOT_FOUND
+            - WAIT_NOT_FOUND
+            - WORKFLOW_NOT_FOUND
+        op: {type: integer, minimum: 0}
+      required: [type, title, status, detail, code]
+      additionalProperties: false
+      description: "A record the request names does not exist, or no route has the path (ROUTE_NOT_FOUND)."
+    MethodNotAllowed:
+      type: object
+      properties:
+        type: {const: /problems/method-not-allowed}
+        title: {const: The method is not allowed}
+        status: {const: 405}
+        detail: {type: string}
+        code: {type: string, enum: [METHOD_NOT_ALLOWED]}
+      required: [type, title, status, detail, code]
+      additionalProperties: false
+      description: "The path's routes do not take the method. The Allow header lists the methods they take."
+    TooLarge:
+      type: object
+      properties:
+        type: {const: /problems/too-large}
+        title: {const: The body is too large}
+        status: {const: 413}
+        detail: {type: string}
+        code: {type: string, enum: [BODY_TOO_LARGE]}
+      required: [type, title, status, detail, code]
+      additionalProperties: false
+      description: The body is larger than 1 MiB (1048576 bytes). Nothing was locked or looked up.
+    RuleViolation:
+      type: object
+      properties:
+        type: {const: /problems/rule-violation}
+        title: {const: "The call breaks the rules; nothing was written"}
+        status: {const: 422}
+        detail: {type: string}
+        violations:
+          type: array
+          minItems: 1
+          items: {$ref: "#/components/schemas/Violation"}
+          description: "Every rule the request breaks, ordered by `op` and then `rule`."
+      required: [type, title, status, detail, violations]
+      additionalProperties: false
+      description: The request breaks the rules. Nothing was written.
+    KeyReused:
+      type: object
+      properties:
+        type: {const: /problems/idempotency-key-reused}
+        title: {const: The idempotency key was used with other content}
+        status: {const: 422}
+        detail: {type: string}
+      required: [type, title, status, detail]
+      additionalProperties: false
+      description: "The key is stored with another request: another endpoint, path or body."
+    Internal:
+      type: object
+      properties:
+        type: {const: /problems/internal}
+        title: {const: Internal error}
+        status: {const: 500}
+        detail: {type: string}
+      required: [type, title, status, detail]
+      additionalProperties: false
+      description: An error inside karukan. Nothing was written.
+    Unavailable:
+      type: object
+      properties:
+        type: {const: /problems/unavailable}
+        title: {const: The service is unavailable for now}
+        status: {const: 503}
+        detail: {type: string}
+      required: [type, title, status, detail]
+      additionalProperties: false
+      description: "A failure that can pass. Nothing was written. Send the request again, with the same idempotency key for a write."
+    Violation:
+      type: object
+      properties:
+        rule:
+          type: string
+          enum:
+            - W2
+            - W3_OLDER
+            - W3_STATE
+            - STATE_REQUIRED
+            - STATE_NOT_IN_VERSION
+            - VERSION_UNCHANGED
+            - W4_DEPENDENCY
+            - W4_CHILD
+            - W5_WAIT_NOT_BLOCKED
+            - W5_BLOCKED_NO_REASON
+            - CYCLE
+            - DEPTH
+            - SIBLING
+            - DEP_ALTERNATION
+            - WAIT_ALREADY_CLOSED
+            - WIP_PROJECT
+            - WIP_GLOBAL
+            - R2
+            - R3
+          description: |-
+            The rule. docs/concepts.md explains when karukan checks the rules:
+
+            - `W2`: The version has no transition from the task's state to `to_state`.
+            - `W3_OLDER`: `move_version` names an older version.
+            - `W3_STATE`: `move_version` names another state although the new version has the task's state.
+            - `STATE_REQUIRED`: `move_version` names no state, and the new version lacks the task's state. Stops the request.
+            - `STATE_NOT_IN_VERSION`: The named state is not a state of the version. Stops the request.
+            - `VERSION_UNCHANGED`: `move_version` names the task's current version. Stops the request.
+            - `W4_DEPENDENCY`: The task's state has a condition on dependencies, and `related.task` is in `related.state`, which is not finished.
+            - `W4_CHILD`: The task's state has a condition on children, and `related.task` is in `related.state`, which is not finished.
+            - `W5_WAIT_NOT_BLOCKED`: The task has an open wait but is not in a blocked state.
+            - `W5_BLOCKED_NO_REASON`: The task is in a blocked state with no open wait and no unfinished dependency.
+            - `CYCLE`: Making `task` depend on `related.task` closes a cycle.
+            - `DEPTH`: The new task, under the parent `related.task`, is deeper than `max_depth`.
+            - `SIBLING`: `task` and `related.task` have different parents, and the task's version allows only dependencies between siblings.
+            - `DEP_ALTERNATION`: The dependency on `related.task` already exists, for `add_dependency`, or does not, for `remove_dependency`.
+            - `WAIT_ALREADY_CLOSED`: The wait is already closed. Stops the request.
+            - `WIP_PROJECT`: The project's WIP count would become `count`, above its `limit`.
+            - `WIP_GLOBAL`: The WIP count of the whole installation would become `count`, above its `limit`.
+            - `R2`: When registering a version: the blocked state has no transition to a state that is not blocked.
+            - `R3`: When registering a version: no finished state can be reached from the state.
+        op: {type: integer, minimum: 0, description: The operation the violation is charged to.}
+        task:
+          type: string
+          description: "The task whose rule is broken: its id, or its ref when the request creates it."
+        state: {type: string, description: "R2 and R3: the state, as the registration named it."}
+        related:
+          type: object
+          properties:
+            task: {type: string}
+            state: {$ref: "#/components/schemas/Id"}
+          required: [task]
+          additionalProperties: false
+          description: "The other task. For W4_DEPENDENCY and W4_CHILD, it is the dependency or child that is not finished, with its state. For CYCLE, SIBLING, and DEP_ALTERNATION, it is `depends_on`. For DEPTH, it is the parent."
+        count: {type: integer, description: "WIP_PROJECT and WIP_GLOBAL: the count after the request."}
+        limit: {type: integer, description: "WIP_PROJECT and WIP_GLOBAL: the limit."}
+      required: [rule]
+      additionalProperties: false
+      description: "One rule that the request breaks. Every violation has `rule`. The other members depend on the rule."
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: "A UUIDv7 that the client makes. The time of a new key is within 5 minutes of the database's clock (KEY_OUT_OF_WINDOW). A stored key with the same request gets the stored response. A stored key with another request gets 422. docs/api.md describes the rules."
+      schema:
+        type: string
+        pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+    PageSize:
+      name: page_size
+      in: query
+      allowEmptyValue: true
+      description: The most items the page holds. A value above 1000 is read as 1000. An empty value counts as absent.
+      schema: {type: integer, format: int64, minimum: 1, default: 100}
+    PageToken:
+      name: page_token
+      in: query
+      allowEmptyValue: true
+      description: "The `next_page_token` of the previous page. An empty value counts as absent."
+      schema: {type: string, pattern: "^([A-Za-z0-9_-]{22})?$"}
+    Workflow:
+      name: workflow
+      in: path
+      required: true
+      description: "The workflow's id."
+      schema: {$ref: "#/components/schemas/Id"}
+    Version:
+      name: version
+      in: path
+      required: true
+      description: "The version's id."
+      schema: {$ref: "#/components/schemas/Id"}
+    Project:
+      name: project
+      in: path
+      required: true
+      description: "The project's id."
+      schema: {$ref: "#/components/schemas/Id"}
+    Task:
+      name: task
+      in: path
+      required: true
+      description: "The task's id."
+      schema: {$ref: "#/components/schemas/Id"}
+    Document:
+      name: document
+      in: path
+      required: true
+      description: "The document's id."
+      schema: {$ref: "#/components/schemas/Id"}
+    Schema:
+      name: schema
+      in: path
+      required: true
+      description: "The content schema's id."
+      schema: {$ref: "#/components/schemas/Id"}
+  responses:
+    WriteBadRequest:
+      description: "The request is invalid, or its idempotency key is."
+      content:
+        "application/problem+json":
+          schema:
+            oneOf:
+              - {$ref: "#/components/schemas/InvalidRequest"}
+              - {$ref: "#/components/schemas/InvalidKey"}
+    ReadBadRequest:
+      description: The request is invalid.
+      content:
+        "application/problem+json":
+          schema: {$ref: "#/components/schemas/InvalidRequest"}
+    NotFound:
+      description: A record the request names does not exist.
+      content:
+        "application/problem+json":
+          schema: {$ref: "#/components/schemas/NotFound"}
+    TooLarge:
+      description: The body is larger than 1 MiB.
+      content:
+        "application/problem+json":
+          schema: {$ref: "#/components/schemas/TooLarge"}
+    KeyReused:
+      description: The idempotency key is stored with another request.
+      content:
+        "application/problem+json":
+          schema: {$ref: "#/components/schemas/KeyReused"}
+    RulesOrKeyReused:
+      description: "The request breaks the rules, or its idempotency key is stored with another request."
+      content:
+        "application/problem+json":
+          schema:
+            oneOf:
+              - {$ref: "#/components/schemas/RuleViolation"}
+              - {$ref: "#/components/schemas/KeyReused"}
+    Internal:
+      description: An error inside karukan.
+      content:
+        "application/problem+json":
+          schema: {$ref: "#/components/schemas/Internal"}
+    Unavailable:
+      description: A failure that may pass.
+      content:
+        "application/problem+json":
+          schema: {$ref: "#/components/schemas/Unavailable"}
+  securitySchemes:
+    mutualTLS:
+      type: mutualTLS
+      description: "When karukan is given KARUKAN_TLS_CLIENT_CA_FILE, a client presents, in the TLS handshake, a certificate that the CA bundle in that file signed. A TLS client without a valid one fails the handshake and gets no HTTP response. A client that sends plain HTTP gets a 400 response in plain text. Any such certificate may call every route. Without that file, karukan asks for no certificate."

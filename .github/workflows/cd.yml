@@ -1,0 +1,33 @@
+name: CD
+
+# Builds the image of a main commit after CI passed on it, and pushes it to
+# ghcr.io/<owner>/karukan:<commit SHA>. A failed CD is re-run. Deployment is
+# not part of it yet.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+# One group per commit: a shared group keeps only one pending run, so a
+# commit queued behind another would be dropped and get no image.
+concurrency:
+  group: cd-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    # Only a CI run that the repository's owner started, and passed.
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+      && github.event.workflow_run.actor.login == github.repository_owner
+      && github.event.workflow_run.triggering_actor.login == github.repository_owner
+    uses: ./.github/workflows/image.yml
+    with:
+      ref: ${{ github.event.workflow_run.head_sha }}
+      push: true

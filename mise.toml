@@ -1,0 +1,13 @@
+# The tools, at the versions CI and the image build use (checked by
+# tools/consistency).
+[tools]
+go = "1.27.3"
+"github:golangci/golangci-lint" = "2.15.0"
+# The migrations (db/migrations).
+"github:amacneil/dbmate" = "2.38.1"
+# The queries (sqlc.yaml).
+"github:sqlc-dev/sqlc" = "1.31.1"
+# Mutation testing (tools/mutation).
+"go:github.com/go-gremlins/gremlins/cmd/gremlins" = "0.6.0"
+# crane, to read image digests.
+"github:google/go-containerregistry" = "0.22.1"

@@ -1,0 +1,350 @@
+name: CI
+
+# The checks and the image of every push. The `ci` job is the one result to
+# require.
+on:
+  # Every branch push. No pull_request trigger: same-repo PRs are covered by
+  # their branch pushes, and fork PRs must not run on the self-hosted runners.
+  # Only the repository's owner runs the jobs: a push or a re-run by anyone
+  # else skips them all, and CD (cd.yml) builds nothing for it.
+  # A push that changes only documentation runs nothing, and CD builds no
+  # image for it. The README's PostgreSQL and pg_partman versions are then
+  # checked (tools/consistency) by the next push that runs CI.
+  push:
+    branches: ["**"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# dbmate, for the go and example jobs. Keep in step with mise.toml (checked
+# by tools/consistency).
+env:
+  DBMATE_VERSION: "2.38.1"
+  DBMATE_SHA256: 3e2c62735e0e63f3e5e4de6a3fa5c8a29ac9a34dcb8631a08d9589ab943ad9bd
+
+# A newer push cancels a branch's run, but not main's: CD builds the image of
+# every main commit CI passed.
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # The tests' PostgreSQL (ci/postgres/Dockerfile's tests stage: the official
+  # image with pg_partman), at ghcr.io/<owner>/pg-partman-postgres: built and
+  # pushed only when no image has its tag. The tags of both images built from
+  # ci/postgres are CloudNativePG's extension tags with the hash of its files
+  # where those have the build time, so a branch that changes them gets its
+  # own images and the others reuse theirs.
+  test-db:
+    if: github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ${{ vars.KARUKAN_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.tag.outputs.image }}
+      extension: ${{ steps.tag.outputs.extension }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The image is pushed with its own login; the token is not left in .git/config.
+          persist-credentials: false
+      - id: tag
+        run: |
+          f=ci/postgres/Dockerfile
+          partman=$(sed -n 's/^[^#]*postgresql-[0-9]*-partman=\([0-9.]*\)-.*/\1/p' "$f")
+          pg=$(sed -n 's/^FROM [^ ]*postgres:\([0-9]*\)\..*/\1/p' "$f")
+          debian=$(sed -n 's/^FROM [^ ]*postgres:[0-9.]*-\([a-z]*\)[@ ].*/\1/p' "$f")
+          test -n "$partman" && test -n "$pg" && test -n "$debian"
+          hash=$(find ci/postgres -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+          registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          echo "image=$registry/pg-partman-postgres:$partman-$hash-pg$pg-$debian" >> "$GITHUB_OUTPUT"
+          echo "extension=$registry/pg-partman:$partman-$hash-$pg-$debian" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: has
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+        run: |
+          # Only "not found" means build it: on any other error (auth, the
+          # registry), stop rather than push a rebuild over the tag.
+          if out=$(docker manifest inspect "$IMAGE" 2>&1); then
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          elif printf '%s' "$out" | grep -q -i -E 'no such manifest|manifest unknown|not found'; then
+            echo "built=false" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "$out" >&2
+            exit 1
+          fi
+      # The runner's own Docker daemon builds (not a buildkit container), as
+      # image.yml does.
+      - if: steps.has.outputs.built == 'false'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker
+      - if: steps.has.outputs.built == 'false'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ci/postgres
+          target: tests
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.tag.outputs.image }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+  # pg_partman alone (ci/postgres/Dockerfile's extension stage), laid out for
+  # production's CloudNativePG, which mounts it as an image volume extension
+  # (docs/deployment.md), at ghcr.io/<owner>/pg-partman with the tag test-db
+  # names: built and pushed only when no image has that tag. Its digest, which
+  # production pins, goes to the job summary whether built or not.
+  extension:
+    needs: test-db
+    if: github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ${{ vars.KARUKAN_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The image is pushed with its own login; the token is not left in .git/config.
+          persist-credentials: false
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: has
+        env:
+          IMAGE: ${{ needs.test-db.outputs.extension }}
+        run: |
+          # Only "not found" means build it: on any other error (auth, the
+          # registry), stop rather than push a rebuild over the tag.
+          if out=$(docker manifest inspect "$IMAGE" 2>&1); then
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          elif printf '%s' "$out" | grep -q -i -E 'no such manifest|manifest unknown|not found'; then
+            echo "built=false" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "$out" >&2
+            exit 1
+          fi
+      # Not only to build: imagetools reads the digest below.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker
+      - if: steps.has.outputs.built == 'false'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ci/postgres
+          target: extension
+          platforms: linux/amd64
+          push: true
+          tags: ${{ needs.test-db.outputs.extension }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      # From the registry, not the build's output: under the docker driver,
+      # that need not be the digest of what was pushed.
+      - name: Digest
+        env:
+          IMAGE: ${{ needs.test-db.outputs.extension }}
+        run: |
+          digest=$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')
+          echo "- \`$IMAGE\`: \`$digest\`" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # golangci-lint, vet, the tests with internal/ covered (against the tests'
+  # PostgreSQL, migrated with dbmate as production is), the build and the
+  # tools' versions (scripts/check.sh), in the Go image; golangci-lint, dbmate
+  # and sqlc come from their releases, as mise installs them locally.
+  go:
+    needs: test-db
+    if: github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    # The runner named by the repository variable KARUKAN_RUNNER, or GitHub's
+    # ubuntu-latest. It needs a Docker daemon: the job and its services are
+    # containers on one network.
+    runs-on: ${{ vars.KARUKAN_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # To pull the tests' PostgreSQL from ghcr.io.
+      packages: read
+    # The official Go image at mise's Go version (checked by tools/consistency);
+    # it has a C compiler, so the race detector runs.
+    container: docker.io/library/golang:1.27.3-trixie@sha256:af1bfc2614ebb1dbd31af514b78740fd678850e76498762b425ecee4c5c6ea80
+    services:
+      postgres:
+        image: ${{ needs.test-db.outputs.image }}
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          POSTGRES_PASSWORD: karukan
+    env:
+      # Keep in step with mise.toml (checked by tools/consistency).
+      GOLANGCI_LINT_VERSION: "2.15.0"
+      GOLANGCI_LINT_SHA256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+      SQLC_VERSION: "1.31.1"
+      SQLC_SHA256: 497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354
+      # Only the image's Go, never a toolchain go.mod asks for.
+      GOTOOLCHAIN: local
+      # The service is reached by its name on the job's Docker network.
+      KARUKAN_TEST_DATABASE_URL: postgres://postgres:karukan@postgres:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Nothing here pushes; the token is not left in .git/config.
+          persist-credentials: false
+          # The history and origin/main: tools/repolint compares the docs'
+          # line budget with the one where the branch left main.
+          fetch-depth: 0
+      - name: Install golangci-lint, dbmate and sqlc
+        run: |
+          curl -fsSL -o /tmp/golangci-lint.tar.gz \
+            "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64.tar.gz"
+          echo "${GOLANGCI_LINT_SHA256}  /tmp/golangci-lint.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/golangci-lint.tar.gz -C /usr/local/bin --strip-components=1 \
+            "golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint"
+          curl -fsSL -o /usr/local/bin/dbmate \
+            "https://github.com/amacneil/dbmate/releases/download/v${DBMATE_VERSION}/dbmate-linux-amd64"
+          echo "${DBMATE_SHA256}  /usr/local/bin/dbmate" | sha256sum -c -
+          chmod +x /usr/local/bin/dbmate
+          curl -fsSL -o /tmp/sqlc.tar.gz \
+            "https://github.com/sqlc-dev/sqlc/releases/download/v${SQLC_VERSION}/sqlc_${SQLC_VERSION}_linux_amd64.tar.gz"
+          echo "${SQLC_SHA256}  /tmp/sqlc.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/sqlc.tar.gz -C /usr/local/bin sqlc
+      # The Go image has no PostgreSQL client; bash reaches the port itself.
+      - name: Wait for PostgreSQL
+        shell: bash
+        run: |
+          for _ in $(seq 1 30); do
+            (exec 3<> /dev/tcp/postgres/5432) 2> /dev/null && exit 0
+            sleep 2
+          done
+          exit 1
+      - run: scripts/check.sh
+
+  # The README's quick start: the tests' PostgreSQL with pg_partman's worker
+  # loaded, the roles, the migrations, karukan built here, and
+  # examples/quickstart.ts against it, directly and through a proxy that
+  # cuts every first answer halfway (ci/example/cut.mts), in the official
+  # Node image at the version the README says CI runs it on (checked by
+  # tools/consistency).
+  example:
+    needs: test-db
+    if: github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ${{ vars.KARUKAN_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # To pull the tests' PostgreSQL from ghcr.io.
+      packages: read
+    # node:26.13.1-trixie-slim of 2026-11-11, the newest LTS at least 15
+    # days old (the tag's build of 2026-11-24 was not yet).
+    container: docker.io/library/node:26.13.1-trixie-slim@sha256:e6bedef217677b276c591795e169840edd9096dbf13f29df8ef8d1856b8820bc
+    services:
+      postgres:
+        image: ${{ needs.test-db.outputs.image }}
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          POSTGRES_PASSWORD: karukan
+          POSTGRES_DB: karukan
+          # A service takes no command, so the settings the quick start passes
+          # to postgres go to initdb, which writes them to postgresql.conf.
+          POSTGRES_INITDB_ARGS: >-
+            -c shared_preload_libraries=pg_partman_bgw
+            -c pg_partman_bgw.dbname=karukan
+            -c pg_partman_bgw.role=postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Nothing here pushes; the token is not left in .git/config.
+          persist-credentials: false
+      # The Node image has no Go and no curl: the go job's image builds a
+      # static karukan and fetches dbmate into the workspace.
+      - name: Build karukan
+        uses: docker://docker.io/library/golang:1.27.3-trixie@sha256:af1bfc2614ebb1dbd31af514b78740fd678850e76498762b425ecee4c5c6ea80
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: "0"
+        with:
+          entrypoint: go
+          # No VCS stamp: the workspace belongs to another user.
+          args: build -trimpath -buildvcs=false -o dist/karukan .
+      - name: Download dbmate
+        uses: docker://docker.io/library/golang:1.27.3-trixie@sha256:af1bfc2614ebb1dbd31af514b78740fd678850e76498762b425ecee4c5c6ea80
+        with:
+          entrypoint: curl
+          args: -fsSL -o dist/dbmate https://github.com/amacneil/dbmate/releases/download/v${{ env.DBMATE_VERSION }}/dbmate-linux-amd64
+      - name: Create the roles and apply the migrations
+        env:
+          DATABASE_URL: postgres://postgres:karukan@postgres:5432/karukan?sslmode=disable
+        run: |
+          echo "${DBMATE_SHA256}  dist/dbmate" | sha256sum -c -
+          chmod +x dist/dbmate
+          # The README creates the roles with psql, which this image lacks;
+          # dbmate's load runs the same statements.
+          printf '%s\n' "CREATE ROLE karukan_service NOLOGIN;" \
+            "CREATE ROLE karukan LOGIN PASSWORD 'karukan' IN ROLE karukan_service;" > "$RUNNER_TEMP/roles.sql"
+          dist/dbmate --wait --schema-file "$RUNNER_TEMP/roles.sql" load
+          dist/dbmate --migrations-dir db/migrations --no-dump-schema migrate
+      - name: Run examples/quickstart.ts against karukan
+        shell: bash
+        env:
+          KARUKAN_DATABASE_URL: postgres://karukan:karukan@postgres:5432/karukan?sslmode=disable
+          KARUKAN_PORT: "8080"
+          KARUKAN_URL: http://localhost:8080
+        run: |
+          dist/karukan 2> "$RUNNER_TEMP/karukan.log" &
+          karukan=$!
+          UPSTREAM=http://localhost:8080 PORT=8081 node ci/example/cut.mts 2> "$RUNNER_TEMP/cut.log" &
+          cut=$!
+          trap 'kill "$karukan" "$cut" 2> /dev/null || true; cat "$RUNNER_TEMP/karukan.log" "$RUNNER_TEMP/cut.log"' EXIT
+          for port in 8080 8081; do
+            for _ in $(seq 1 30); do
+              (exec 3<> "/dev/tcp/localhost/$port") 2> /dev/null && break
+              sleep 1
+            done
+          done
+          node examples/quickstart.ts
+          # Every first answer cut after its headers: each request must be
+          # sent again, a write with the same key.
+          KARUKAN_URL=http://localhost:8081 node examples/quickstart.ts
+          grep -q '^cut POST ' "$RUNNER_TEMP/cut.log"
+
+  # The image, built from the Dockerfile and not pushed, as CD will build it
+  # (.github/workflows/image.yml), with its smoke test.
+  image:
+    if: github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    uses: ./.github/workflows/image.yml
+    with:
+      ref: ${{ github.sha }}
+      push: false
+
+  # The one result to require: any failure or cancellation fails it.
+  ci:
+    if: always() && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    needs: [test-db, extension, go, example, image]
+    runs-on: ${{ vars.KARUKAN_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for result in $RESULTS; do
+            case $result in success) ;; *) exit 1 ;; esac
+          done

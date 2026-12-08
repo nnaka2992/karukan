@@ -1,0 +1,69 @@
+name: Image
+
+# Builds karukan's image from the Dockerfile (context: the repository root).
+# With push, it goes to ghcr.io/<owner>/karukan:<ref>; without, it is loaded
+# into the runner's Docker and smoke.sh runs it, so CI proves the Dockerfile
+# before CD uses it. The digest goes to the job summary. The runner (the
+# repository variable KARUKAN_RUNNER, or ubuntu-latest) has a Docker daemon.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to build; the pushed tag.
+        required: true
+        type: string
+      push:
+        description: Push to ghcr.io instead of loading it and running its smoke test.
+        required: true
+        type: boolean
+
+jobs:
+  build:
+    runs-on: ${{ vars.KARUKAN_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    # Permissions are the caller's: CD grants packages: write to push.
+    env:
+      TAG: ghcr.io/${{ github.repository }}:${{ inputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          # The image is pushed with its own login; the token is not left in .git/config.
+          persist-credentials: false
+
+      # The runner's own Docker daemon builds (not a buildkit container), so
+      # FROM images are pulled by the daemon and `load` needs no export.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver: docker
+
+      - if: inputs.push
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: app
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: ${{ inputs.push }}
+          load: ${{ !inputs.push }}
+          tags: ${{ env.TAG }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ inputs.ref }}
+
+      - name: Digest
+        env:
+          DIGEST: ${{ steps.app.outputs.digest }}
+        # A block: in a plain scalar, ": " would end the key.
+        run: |
+          echo "- \`$TAG\`: \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - if: ${{ !inputs.push }}
+        name: Smoke test
+        run: ./smoke.sh "$TAG"

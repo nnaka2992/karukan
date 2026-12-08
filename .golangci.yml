@@ -1,0 +1,21 @@
+# karukan's lint: Cognitive Complexity at most
+# 10, errors checked, gofmt and goimports.
+version: "2"
+linters:
+  default: standard
+  enable:
+    - gocognit
+    - errorlint
+    - bodyclose
+    - nilerr
+    - misspell
+    - unconvert
+    - unparam
+  settings:
+    gocognit:
+      # Reports functions above it.
+      min-complexity: 10
+formatters:
+  enable:
+    - gofmt
+    - goimports
