@@ -107,13 +107,22 @@ func violationsText(detail string, violations []json.RawMessage) string {
 	b.WriteString(detail)
 	for i, v := range violations {
 		if i == maxViolations {
-			fmt.Fprintf(&b, "\n... and %d more violations", len(violations)-i)
+			rest := len(violations) - i
+			fmt.Fprintf(&b, "\n... and %d more %s", rest, plural(rest, "violation"))
 			break
 		}
 		b.WriteByte('\n')
 		_ = json.Compact(&b, v) // a value of the API's JSON: never fails
 	}
 	return b.String()
+}
+
+// plural is noun, for n of it.
+func plural(n int, noun string) string {
+	if n == 1 {
+		return noun
+	}
+	return noun + "s"
 }
 
 // problemText is the text of a problem: "CODE: detail", or "Title: detail"

@@ -265,6 +265,43 @@ func keywordsOf(v any, into map[string]bool) {
 	}
 }
 
+// Every array that a tool's schemas describe, in its input or its output,
+// has a schema object for its items: a client may refuse a tool whose
+// array has none (VS Code: "tool parameters array type must have items"),
+// even one whose items prefixItems all give.
+func TestEveryArrayHasItems(t *testing.T) {
+	t.Parallel()
+	tools := listTools(t, connect(t, newStubServer(t), nil))
+	var arrays int
+	for name, tool := range tools {
+		arrays += checkItems(t, name, asJSON(t, tool.InputSchema)) + checkItems(t, name, asJSON(t, tool.OutputSchema))
+	}
+	if len(tools) != len(toolNames) || arrays < 50 {
+		t.Fatalf("%d tools, %d arrays", len(tools), arrays)
+	}
+}
+
+// checkItems checks that each array of the schema v, and of its
+// subschemas, has a schema object for its items, and counts them.
+func checkItems(t *testing.T, tool string, v any) int {
+	t.Helper()
+	m, _ := v.(map[string]any)
+	var arrays int
+	if types, _ := m["type"].([]any); m["type"] == "array" || slices.Contains(types, "array") {
+		arrays++
+		if _, ok := m["items"].(map[string]any); !ok {
+			t.Errorf("%s: an array without items: %s", tool, mustMarshal(m))
+		}
+	}
+	for k, x := range m {
+		mapSubschemas(k, x, func(s any) any {
+			arrays += checkItems(t, tool, s)
+			return s
+		})
+	}
+	return arrays
+}
+
 // Every schema a write tool gives is JSON Schema 2020-12, valid against its
 // meta-schema, with no keyword but 2020-12's and no $ref: the one keyword
 // of OpenAPI in the document's schemas of requests and successes,

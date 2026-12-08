@@ -215,7 +215,11 @@ func checkViolationsText(t *rapid.T) {
 		want = append(want, line)
 	}
 	if rest := n - maxViolations; rest > 0 {
-		want = append(want[:maxViolations+1], "... and "+strconv.Itoa(rest)+" more violations")
+		more := " more violations"
+		if rest == 1 {
+			more = " more violation"
+		}
+		want = append(want[:maxViolations+1], "... and "+strconv.Itoa(rest)+more)
 	}
 	got := violationsText(detail, violations)
 	if !slices.Equal(strings.Split(got, "\n"), want) {
@@ -233,7 +237,7 @@ func checkViolationsText(t *rapid.T) {
 func TestTheTextOfViolations(t *testing.T) {
 	t.Parallel()
 	rapid.Check(t, checkViolationsText)
-	for n, last := range map[int]string{20: `{"rule":"W2","op":19}`, 21: "... and 1 more violations", 22: "... and 2 more violations"} {
+	for n, last := range map[int]string{20: `{"rule":"W2","op":19}`, 21: "... and 1 more violation", 22: "... and 2 more violations"} {
 		violations := slices.Repeat([]json.RawMessage{json.RawMessage(`{"rule": "W2", "op": 19}`)}, n)
 		if lines := strings.Split(violationsText("d", violations), "\n"); len(lines) != min(n, 21)+1 || lines[len(lines)-1] != last {
 			t.Fatalf("%d: %q", n, lines)

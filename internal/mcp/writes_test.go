@@ -290,6 +290,36 @@ func TestAWritesResultIsTheAPIsAnswer(t *testing.T) {
 	}
 }
 
+// nonCanonical is an answer as no encoding/json would write it: with space,
+// its members out of order, a number past 2^53 and one with a fraction of
+// zero.
+const nonCanonical = "{ \"id\" : \"x\",\n  \"documents\": {\"z\": \"1\", \"a\": \"2\"}, \"n\": 9007199254740993, \"f\": 1.0 }"
+
+// A write's result is the API's answer as it was written: its text is the
+// answer's bytes, and its structured content the same, which the
+// transport's JSON writes without its space. Nothing decodes the answer
+// and encodes it again.
+func TestAWritesResultIsTheAnswersBytes(t *testing.T) {
+	t.Parallel()
+	api := stub{"/projects": func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(nonCanonical))
+	}}
+	res := answered(json.RawMessage(nonCanonical), nil)
+	if raw, ok := res.StructuredContent.(json.RawMessage); !ok || string(raw) != nonCanonical || text(t, res) != nonCanonical || res.IsError {
+		t.Fatalf("%+v", res)
+	}
+	server := httptest.NewServer(Mount(api))
+	t.Cleanup(server.Close)
+	structured, got := (&env{url: server.URL}).callRaw(t, "create_project", `{"idempotency_key": "k"}`)
+	var compact bytes.Buffer
+	_ = json.Compact(&compact, []byte(nonCanonical))
+	if got != nonCanonical || string(structured) != compact.String() {
+		t.Fatalf("the tool gave\n%s\n%s", structured, got)
+	}
+}
+
 // callRaw calls the tool name with arguments, raw JSON, in a request of
 // its own, and returns the structured content and the text of its success.
 func (e *env) callRaw(t *testing.T, name, arguments string) (json.RawMessage, string) {
@@ -398,6 +428,11 @@ func TestTheAPIChecksTheBody(t *testing.T) {
 		{"register_content_schema", args{"target": "task"}, "MISSING_FIELD: "},
 		{"apply_changes", args{"project_id": o.p, "operations": []any{}}, "NO_OPERATIONS: "},
 		{"apply_changes", args{"project_id": missing(), "operations": []any{args{"op": "open_wait", "task": o.a}}}, "PROJECT_NOT_FOUND: "},
+		// A problem of an op names it.
+		{"apply_changes", args{"project_id": o.p, "operations": []any{args{"op": "create_task", "ref": "n", "version": o.v1},
+			args{"op": "open_wait", "task": missing()}}}, "TASK_NOT_FOUND: op 1: task "},
+		{"apply_changes", args{"project_id": o.p, "operations": []any{args{"op": "transition", "task": "n", "to_state": o.doing}}},
+			`UNKNOWN_REF: op 0: task is "n"`},
 		{"apply_changes", args{"project_id": "p", "operations": []any{args{"op": "open_wait", "task": o.a}}}, `BAD_ID: project is not a UUID: "p"`},
 		{"register_workflow_version", args{"workflow_id": missing(), "states": []any{state0("s")}, "initial_state": "s"}, "WORKFLOW_NOT_FOUND: "},
 		{"register_workflow_version", args{"workflow_id": "a/b", "states": []any{state0("s")}, "initial_state": "s"}, `BAD_ID: workflow is not a UUID: "a/b"`},

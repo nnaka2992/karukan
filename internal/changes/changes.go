@@ -32,6 +32,7 @@ package changes
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -153,9 +154,9 @@ func wrongWorkflow(i int, o op) error {
 	return invalid(i, "VERSION_NOT_IN_WORKFLOW", "version %s is not of task %s's workflow; a task stays in its workflow", idText(o.version), keyText(o.task))
 }
 
-// notFound is a 404 of op i.
+// notFound is a 404 of op i, whose detail names it as invalid's does.
 func notFound(i int, code, format string, args ...any) *problem.Problem {
-	p := problem.NotFound(code, format, args...)
+	p := problem.NotFound(code, "op %d: %s", i, fmt.Sprintf(format, args...))
 	p.Op = &i
 	return p
 }

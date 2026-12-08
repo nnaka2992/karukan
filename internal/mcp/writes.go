@@ -150,9 +150,19 @@ func (w write) tool(s spec) (tool, error) {
 			if err == nil {
 				answer, err = c.post(ctx, w.path(args.ids), args.key, args.body)
 			}
-			return result(answer, err), nil
+			return answered(answer, err), nil
 		})
 	}, nil
+}
+
+// answered is a write's result: the API's answer as the API wrote it, in
+// the structured content and as its text, never decoded and encoded again;
+// or err as an error result.
+func answered(answer json.RawMessage, err error) *sdk.CallToolResult {
+	if err != nil {
+		return result(nil, err)
+	}
+	return &sdk.CallToolResult{StructuredContent: answer, Content: []sdk.Content{&sdk.TextContent{Text: string(answer)}}}
 }
 
 // argument is one of a write tool's own arguments: the key or an id.
