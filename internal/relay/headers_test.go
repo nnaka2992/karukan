@@ -58,7 +58,7 @@ func TestTheHeadersOfEachMethod(t *testing.T) {
 // useEveryMethod lists the tools, calls echo, gets the prompt greet and
 // reads the resource file:///r.
 func useEveryMethod(t *testing.T, cs *sdk.ClientSession) error {
-	ctx := t.Context()
+	ctx := bounded(t)
 	if _, err := cs.ListTools(ctx, nil); err != nil {
 		return err
 	}

@@ -183,12 +183,20 @@ func start(t *testing.T, cfg Config) *conn {
 	return c
 }
 
+// bounded is the test's context, ended after 30 seconds: a call that the
+// relay never answers fails the test rather than hang it.
+func bounded(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
 // session is an MCP client's session over c, at version, which the server
 // must have agreed to.
 func (c *conn) session(t *testing.T, version string) *sdk.ClientSession {
 	t.Helper()
 	client := sdk.NewClient(&sdk.Implementation{Name: "karukan-tests", Version: "1"}, nil)
-	cs, err := client.Connect(t.Context(), &sdk.IOTransport{Reader: c.stdout, Writer: c.stdin}, &sdk.ClientSessionOptions{ProtocolVersion: version})
+	cs, err := client.Connect(bounded(t), &sdk.IOTransport{Reader: c.stdout, Writer: c.stdin}, &sdk.ClientSessionOptions{ProtocolVersion: version})
 	if err != nil {
 		t.Fatalf("connect at %s: %v", version, err)
 	}

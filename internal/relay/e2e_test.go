@@ -31,7 +31,7 @@ var versions = []string{"2026-07-28", "2025-11-25", "2025-06-18"}
 // names is the names of the tools cs lists.
 func names(t *testing.T, cs *sdk.ClientSession) []string {
 	t.Helper()
-	list, err := cs.ListTools(t.Context(), nil)
+	list, err := cs.ListTools(bounded(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func names(t *testing.T, cs *sdk.ClientSession) []string {
 // structured content.
 func call(t *testing.T, cs *sdk.ClientSession, name string, args map[string]any) map[string]any {
 	t.Helper()
-	res, err := cs.CallTool(t.Context(), &sdk.CallToolParams{Name: name, Arguments: args})
+	res, err := cs.CallTool(bounded(t), &sdk.CallToolParams{Name: name, Arguments: args})
 	if err != nil || res.IsError {
 		t.Fatalf("%s %v: %v %+v", name, args, err, res)
 	}

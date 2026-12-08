@@ -17,16 +17,17 @@ import (
 
 // hanging is a server that holds every request with an id until the
 // request ends, and counts the requests that ended so; it takes any other
-// message (202).
+// message (202). When the test ends, it lets go of the requests it holds.
 type hanging struct {
 	*httptest.Server
+	release        chan struct{}
 	mu             sync.Mutex
 	started, ended int
 }
 
 func newHanging(t *testing.T) *hanging {
 	t.Helper()
-	h := &hanging{}
+	h := &hanging{release: make(chan struct{})}
 	h.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if !bytes.Contains(body, []byte(`"id"`)) {
@@ -39,12 +40,16 @@ func newHanging(t *testing.T) *hanging {
 		h.mu.Lock()
 		h.started++
 		h.mu.Unlock()
-		<-r.Context().Done()
-		h.mu.Lock()
-		h.ended++
-		h.mu.Unlock()
+		select {
+		case <-r.Context().Done():
+			h.mu.Lock()
+			h.ended++
+			h.mu.Unlock()
+		case <-h.release:
+		}
 	}))
 	t.Cleanup(h.Close)
+	t.Cleanup(func() { close(h.release) })
 	return h
 }
 
@@ -74,22 +79,29 @@ func TestTheEndOfStdinEndsTheRequests(t *testing.T) {
 	}
 	in := strings.NewReader(`{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}` + "\n" + `[{"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]` + "\n")
 	var out bytes.Buffer
-	stopped := make(chan error, 1)
 	started := func() bool {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		return h.started == 2
 	}
-	go func() { stopped <- r.Run(context.Background(), &endsOnce{in, started}, &out) }()
-	select {
-	case err := <-stopped:
-		if err != nil || out.Len() != 0 {
-			t.Fatalf("Run = %v, wrote %q", err, out.String())
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the relay did not stop")
+	if err := runWithin(t, r, &endsOnce{in, started}, &out); err != nil || out.Len() != 0 {
+		t.Fatalf("Run = %v, wrote %q", err, out.String())
 	}
 	waitFor(t, func() bool { return h.ended == 2 }, &h.mu)
+}
+
+// runWithin is r.Run(in, out), which must return within 10 seconds.
+func runWithin(t *testing.T, r *Relay, in io.Reader, out io.Writer) error {
+	t.Helper()
+	stopped := make(chan error, 1)
+	go func() { stopped <- r.Run(context.Background(), in, out) }()
+	select {
+	case err := <-stopped:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatal("the relay did not stop")
+		return nil
+	}
 }
 
 // endsOnce is r, which ends only once ready holds, up to 10 seconds.
@@ -115,7 +127,7 @@ func TestRunFailsWhenStdinFails(t *testing.T) {
 	broken := errors.New("broken")
 	for _, prefix := range []string{"", `{"id": 1, "x": "` + strings.Repeat("x", maxMessage) + `", `} {
 		in := io.MultiReader(strings.NewReader(prefix), &failing{broken})
-		if err := r.Run(context.Background(), in, io.Discard); !errors.Is(err, broken) {
+		if err := runWithin(t, r, in, io.Discard); !errors.Is(err, broken) {
 			t.Fatalf("Run = %v", err)
 		}
 	}
@@ -134,7 +146,7 @@ func TestAFailedWriteIsLogged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Run(context.Background(), strings.NewReader("{\n"), &failing{errors.New("closed")}); err != nil {
+	if err := runWithin(t, r, strings.NewReader("{\n"), &failing{errors.New("closed")}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(log.String(), `msg="cannot write to the client" error=closed`) {
