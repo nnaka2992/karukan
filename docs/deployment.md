@@ -26,6 +26,8 @@ DATABASE_URL='postgres://postgres:<password>@<primary>:5432/karukan?sslmode=requ
 
 After a lost connection, run the command again. There are no down migrations.
 
+An installation from before migration 0006 used pg_partman, which 0006 drops. After 0006, remove `pg_partman_bgw` from `shared_preload_libraries`, and remove the files of pg_partman.
+
 ### Delete old idempotency keys
 
 karukan deletes no idempotency key itself. Call `delete_old_requests()` in karukan's database periodically, as `karukan` or another member of `karukan_service`. It deletes the keys stored more than a day ago, and returns how many it deleted. Hourly is enough. With [pg_cron](https://github.com/citusdata/pg_cron), in the database where pg_cron is installed:

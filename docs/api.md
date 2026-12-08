@@ -23,7 +23,8 @@ Every `POST` needs an `Idempotency-Key` header, with a key that the client choos
 | Request | Response |
 | --- | --- |
 | Without the header, or with an empty one | `KEY_MISSING` |
-| With a key that is too long or has another character | `KEY_INVALID` |
+| With a key over 255 characters, or with a tab or a byte above 0x7E inside it | `KEY_INVALID` |
+| With another control character in the header | A plain-text `400` from the HTTP server, before karukan reads the request |
 | With a stored key and the same content | The stored response. Nothing more is written. |
 | With a stored key and other content | `422` with the type `/problems/idempotency-key-reused` |
 | With the key of a request in progress | The response of that request |

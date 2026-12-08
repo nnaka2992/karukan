@@ -186,10 +186,10 @@ CREATE TABLE dependency_change_documents (
   document_id uuid NOT NULL REFERENCES documents (id) DEFERRABLE INITIALLY DEFERRED,
   PRIMARY KEY (change_id, document_id));
 
--- Idempotency keys: UUIDv7s the clients make. pg_partman makes and drops a
--- partition per day (0002_partman.sql).
+-- Idempotency keys, as this migration first made them: 0006 replaces this
+-- table with a plain one, keyed by any string the client chooses.
 CREATE TABLE requests (
-  key      uuid  NOT NULL,  -- a new key is refused unless its time is within 5 minutes of the database's now() (the service)
+  key      uuid  NOT NULL,  -- the client's key
   digest   bytea NOT NULL,  -- a hash of the request
   response jsonb NOT NULL,  -- the first response
   PRIMARY KEY (key)

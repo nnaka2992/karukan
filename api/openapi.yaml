@@ -1310,7 +1310,7 @@ components:
         code: {type: string, enum: [KEY_MISSING, KEY_INVALID]}
       required: [type, title, status, detail, code]
       additionalProperties: false
-      description: "The Idempotency-Key header is missing or empty (KEY_MISSING), or its key is longer than 255 characters or has a character outside 0x20 to 0x7E (KEY_INVALID)."
+      description: "The Idempotency-Key header is missing or empty (KEY_MISSING), or its key is longer than 255 characters or has a tab or a byte above 0x7E inside it (KEY_INVALID). A header with another control character gets a plain-text 400 from the HTTP server instead, before karukan reads the request."
     NotFound:
       type: object
       properties:
@@ -1471,7 +1471,7 @@ components:
       name: Idempotency-Key
       in: header
       required: true
-      description: "A key that the client chooses, such as a random UUID: 1 to 255 characters from 0x20 to 0x7E, compared exactly. HTTP drops the whitespace around a header's value. A stored key with the same request gets the stored response. A stored key with another request gets 422. docs/api.md describes the rules."
+      description: "A key that the client chooses, such as a random UUID: 1 to 255 characters from 0x20 to 0x7E, compared exactly. HTTP drops the whitespace around a header's value. A tab or a byte above 0x7E inside the key gets 400 KEY_INVALID; another control character gets a plain-text 400 from the HTTP server. A stored key with the same request gets the stored response. A stored key with another request gets 422. docs/api.md describes the rules."
       schema:
         type: string
         minLength: 1

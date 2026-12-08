@@ -56,15 +56,26 @@ func TestParseKeyTakesEveryKey(t *testing.T) {
 	})
 }
 
-// A key with any other byte in it, or longer than MaxKeyLength, is
-// KEY_INVALID; whitespace alone is KEY_MISSING.
+// others are what a key may not hold: a byte outside 0x20 to 0x7E, or a
+// character that Unicode counts as space and HTTP does not drop.
+var others = rapid.OneOf(
+	rapid.Map(rapid.Byte().Filter(func(b byte) bool { return b < 0x20 || b > 0x7e }), func(b byte) string { return string([]byte{b}) }),
+	rapid.SampledFrom([]string{"\u00a0", "\u0085", "\u2003", "\u3000", "\v", "\f", "\r", "\n"}),
+)
+
+// A key with any other byte in it, first, inside or last, or longer than
+// MaxKeyLength, is KEY_INVALID; whitespace alone is KEY_MISSING.
 func TestParseKeyRefusesWhatBreaksTheRule(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		key := keys.Draw(t, "key")
 		at := rapid.IntRange(1, len(key)).Draw(t, "at")
-		other := rapid.Byte().Filter(func(b byte) bool { return b < 0x20 || b > 0x7e }).Draw(t, "other")
+		inside := others.Draw(t, "inside")
+		// Around the key, HTTP drops a tab, and nothing else.
+		end := others.Filter(func(s string) bool { return s != "\t" }).Draw(t, "end")
 		for _, bad := range []string{
-			key[:at] + string([]byte{other}) + key[at:] + "x",
+			key[:at] + inside + key[at:] + "x",
+			end + key,
+			key + end,
 			key + strings.Repeat("x", MaxKeyLength+1-len(key)+rapid.IntRange(0, 10).Draw(t, "more")),
 		} {
 			if got, err := ParseKey(bad); code(err) != "KEY_INVALID" || got != "" {

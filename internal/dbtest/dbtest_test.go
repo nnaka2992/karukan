@@ -6,8 +6,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/nnaka2992/karukan/internal/consistency"
+	"github.com/nnaka2992/karukan/internal/id"
 )
 
 // fake is a test whose failures and cleanups are recorded, not acted on.
@@ -484,6 +487,114 @@ func TestDeleteOldRequestsDeletesTheKeysOlderThanADay(t *testing.T) {
 	}
 	if deleted != 2 || left != "a day,now" {
 		t.Fatalf("deleted %d, left %s", deleted, left)
+	}
+}
+
+// delete_old_requests runs as its owner, with a search_path of its own, so
+// a caller's schemas cannot stand in for what it calls; besides its owner,
+// only karukan_service may execute it.
+func TestDeleteOldRequestsIsLockedDown(t *testing.T) {
+	conn := connect(t, New(t))
+	var definer bool
+	var config, executors string
+	if err := conn.QueryRow(t.Context(), `SELECT p.prosecdef, array_to_string(p.proconfig, ';'),
+		(SELECT string_agg(CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END, ',' ORDER BY 1)
+		   FROM aclexplode(p.proacl) a WHERE a.privilege_type = 'EXECUTE' AND a.grantee <> p.proowner)
+		FROM pg_proc p WHERE p.oid = 'public.delete_old_requests()'::regprocedure`).Scan(&definer, &config, &executors); err != nil {
+		t.Fatal(err)
+	}
+	if !definer || config != "search_path=pg_catalog, pg_temp" || executors != group {
+		t.Fatalf("SECURITY DEFINER %v, settings %q, executed by %q", definer, config, executors)
+	}
+}
+
+// uuidAt is the smallest UUID whose first 48 bits are at's Unix time in
+// milliseconds: the bound of a day's partition of requests, as pg_partman
+// made them before 0006.
+func uuidAt(at time.Time) string {
+	ms := at.UnixMilli()
+	return fmt.Sprintf("%08x-%04x-0000-0000-000000000000", ms>>16, ms&0xffff)
+}
+
+// migratedTo0005 is a new database that the repository's migrations up to
+// 0005 migrated, dropped when the test ends.
+func migratedTo0005(t *testing.T) string {
+	t.Helper()
+	before := t.TempDir()
+	files, err := filepath.Glob(filepath.Join(repository(t), "000[1-5]_*.sql"))
+	if err != nil || len(files) != 5 {
+		t.Fatalf("the migrations up to 0005: %v, %v", files, err)
+	}
+	for _, f := range files {
+		text, err := os.ReadFile(f)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(before, filepath.Base(f)), text, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, drop, err := Create(t.Context(), os.Getenv("KARUKAN_TEST_DATABASE_URL"), before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { report(t, "drop the test database", drop(context.Background())) })
+	return db
+}
+
+// requestsByDay gives requests a partition for day and one for the next, as
+// pg_partman did, and adds keys to both; it returns the rows as
+// requestRows reads them after 0006.
+func requestsByDay(t *testing.T, conn *pgx.Conn, day time.Time) []string {
+	t.Helper()
+	for i, name := range []string{"requests_by_day_1", "requests_by_day_2"} {
+		if _, err := conn.Exec(t.Context(), fmt.Sprintf("CREATE TABLE %s PARTITION OF requests FOR VALUES FROM ('%s') TO ('%s')",
+			name, uuidAt(day.AddDate(0, 0, i)), uuidAt(day.AddDate(0, 0, i+1)))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rows []string
+	for i, at := range []time.Duration{time.Minute, 23*time.Hour + 999*time.Millisecond, 24 * time.Hour, 30*time.Hour + 7*time.Millisecond} {
+		key, response := id.V7(day.Add(at)), fmt.Sprintf(`{"body": {"n": %d}, "status": 201}`, i)
+		if _, err := conn.Exec(t.Context(), "INSERT INTO requests VALUES ($1, $2, $3)", key, []byte{byte(i)}, response); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, fmt.Sprintf("%s %s %x %s", key, day.Add(at).Format(time.RFC3339Nano), []byte{byte(i)}, response))
+	}
+	return rows
+}
+
+// requestRows are requests' rows, in the order of their keys.
+func requestRows(t *testing.T, conn *pgx.Conn) []string {
+	t.Helper()
+	rows, _ := conn.Query(t.Context(), "SELECT key, created_at, digest, response::text FROM requests ORDER BY key")
+	got, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (string, error) {
+		var key, response string
+		var at time.Time
+		var digest []byte
+		err := row.Scan(&key, &at, &digest, &response)
+		return fmt.Sprintf("%s %s %x %s", key, at.UTC().Format(time.RFC3339Nano), digest, response), err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// A database that 0001 to 0005 migrated with pg_partman has requests
+// partitioned by day. 0006 copies every row into the plain table, each
+// with the time its UUIDv7 key carries. The tests' PostgreSQL has no
+// pg_partman, so this test makes the partitions.
+func TestTheKeysOfARequestsByDayAreCopied(t *testing.T) {
+	db := migratedTo0005(t)
+	conn := connect(t, db)
+	want := requestsByDay(t, conn, time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC))
+	target, _ := url.Parse(db) // Create made it
+	if err := migrate(t.Context(), *target, repository(t)); err != nil {
+		t.Fatal(err)
+	}
+	if got := requestRows(t, conn); !slices.Equal(got, want) {
+		t.Fatalf("requests after 0006:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

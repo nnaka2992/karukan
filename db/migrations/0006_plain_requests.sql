@@ -7,6 +7,14 @@
 -- (0002, before it was emptied); a new one has the empty partitioned table of
 -- 0001. Both end here with the same schema: the rows are copied, each with
 -- the time its UUIDv7 key carries.
+--
+-- pg_partman's maintenance locks its own tables, then requests; this locks
+-- requests first, then pg_partman's tables (DROP EXTENSION). So the lock
+-- that partman.run_maintenance() (pg_partman 5.5.1) tries first is taken
+-- here before anything else: maintenance that holds it is waited for, and
+-- maintenance that starts later does nothing. Without pg_partman, nothing
+-- else takes it.
+SELECT pg_advisory_xact_lock(hashtext('pg_partman run_maintenance'));
 ALTER TABLE requests RENAME TO requests_by_day;
 ALTER TABLE requests_by_day RENAME CONSTRAINT requests_pkey TO requests_by_day_pkey;
 CREATE TABLE requests (

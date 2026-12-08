@@ -45,6 +45,9 @@ func TestParseKeyRefuses(t *testing.T) {
 		"a\x00":                  "KEY_INVALID",
 		"\x7fk":                  "KEY_INVALID", // first
 		"\x01":                   "KEY_INVALID",
+		"\u00a0k":                "KEY_INVALID", // Unicode's space, not HTTP's
+		"k\u00a0":                "KEY_INVALID",
+		"\vk\r":                  "KEY_INVALID",
 	} {
 		if key, err := ParseKey(header); code(err) != want || key != "" {
 			t.Errorf("ParseKey(%q) = %q, %v; want %s", header, key, err, want)

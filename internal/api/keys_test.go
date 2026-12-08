@@ -1,7 +1,13 @@
 package api
 
 import (
+	"bufio"
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -27,7 +33,7 @@ func TestEveryWriteNeedsAKey(t *testing.T) {
 	} {
 		e.post(t, path, "", body).refused(t, 400, "idempotency-key", "KEY_MISSING")
 		e.post(t, path, strings.Repeat("k", 256), body).refused(t, 400, "idempotency-key", "KEY_INVALID")
-		e.post(t, path, "k\x7f", body).refused(t, 400, "idempotency-key", "KEY_INVALID")
+		e.post(t, path, "k\x80", body).refused(t, 400, "idempotency-key", "KEY_INVALID")
 		// The key is checked first: a body that is not JSON is not read.
 		e.post(t, path, "", "{").refused(t, 400, "idempotency-key", "KEY_MISSING")
 	}
@@ -39,7 +45,7 @@ func TestEveryWriteNeedsAKey(t *testing.T) {
 func TestAnyPrintableKeyIsTaken(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	for _, key := range []string{"café", "a\tb", "a\x1fb"} {
+	for _, key := range []string{"café", "a\tb"} {
 		e.post(t, "/projects", key, `{}`).refused(t, 400, "idempotency-key", "KEY_INVALID")
 	}
 	e.unchanged(t, map[string]int{})
@@ -47,6 +53,58 @@ func TestAnyPrintableKeyIsTaken(t *testing.T) {
 		if r := e.post(t, "/projects", key, `{}`); r.status != 201 {
 			t.Fatalf("POST with %q = %d %s", key, r.status, r.body)
 		}
+	}
+}
+
+// overTheWire sends a write to srv on a connection of its own, its key the
+// raw bytes of the Idempotency-Key header: Go's client would refuse to send
+// some of them. This exchange bypasses do, so the contract does not check it.
+func overTheWire(t *testing.T, srv *httptest.Server, key string) result {
+	t.Helper()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := fmt.Fprintf(conn, "POST /projects HTTP/1.1\r\nHost: karukan\r\nIdempotency-Key: %s\r\n"+
+		"Content-Length: 2\r\nConnection: close\r\n\r\n{}", key); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result{status: resp.StatusCode, contentType: resp.Header.Get("Content-Type"), body: string(body)}
+}
+
+// Over a real connection, the HTTP server drops the whitespace around the
+// key and refuses a control character other than a tab itself, with a
+// plain-text 400, before karukan reads the request. A tab or a byte above
+// 0x7E inside the key, or a key too long, reaches karukan: KEY_INVALID.
+func TestTheHTTPServerReadsTheKeyFirst(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	srv := httptest.NewServer(e.server.Handler())
+	defer srv.Close()
+	for _, key := range []string{"k\x7f", "a\x1fb", "a\x00b", "a\rb"} {
+		if r := overTheWire(t, srv, key); r.status != 400 || !strings.HasPrefix(r.contentType, "text/plain") {
+			t.Fatalf("key %q: %d %s %s", key, r.status, r.contentType, r.body)
+		}
+	}
+	for _, key := range []string{"a\tb", "caf\xc3\xa9", "k\xff", strings.Repeat("k", 256)} {
+		overTheWire(t, srv, key).refused(t, 400, "idempotency-key", "KEY_INVALID")
+	}
+	e.unchanged(t, map[string]int{})
+	if r := overTheWire(t, srv, " \t k1 \t "); r.status != 201 {
+		t.Fatalf("a key with whitespace around it: %d %s", r.status, r.body)
+	}
+	if r := overTheWire(t, srv, "k1"); r.status != 201 || e.rows(t, "projects") != 1 || e.rows(t, "requests") != 1 {
+		t.Fatalf("the key again: %d %s; %v", r.status, r.body, e.written(t))
 	}
 }
 
