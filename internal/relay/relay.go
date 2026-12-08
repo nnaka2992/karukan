@@ -116,7 +116,7 @@ type pipe struct {
 	// version is the protocol version of the messages that carry none:
 	// initialize's answer's, or the last one a message carried.
 	version string
-	// underway cancels each request under way, by id.
+	// underway cancels each request under way, by its key (idKey).
 	underway map[string]context.CancelFunc
 }
 
@@ -127,7 +127,7 @@ type pipe struct {
 func (p *pipe) dispatch(ctx context.Context, raw []byte) {
 	m, err := parse(raw)
 	if err != nil {
-		p.write(errorAnswer("null", codeParse, err.Error()))
+		p.write(errorAnswer(json.RawMessage("null"), codeParse, err.Error()))
 		return
 	}
 	h := header(m, p.versionOf(m))
@@ -163,28 +163,28 @@ func (p *pipe) setVersion(version string) {
 
 // track is ctx, ended also when the client cancels one of the requests
 // ids; stop releases it.
-func (p *pipe) track(ctx context.Context, ids []string) (context.Context, func()) {
+func (p *pipe) track(ctx context.Context, ids []json.RawMessage) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, id := range ids {
-		p.underway[id] = cancel
+		p.underway[idKey(id)] = cancel
 	}
 	return ctx, func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		for _, id := range ids {
-			delete(p.underway, id)
+			delete(p.underway, idKey(id))
 		}
 		cancel()
 	}
 }
 
-// cancel cancels the request id, when it is under way.
-func (p *pipe) cancel(id string) {
+// cancel cancels the request of key (idKey), when it is under way.
+func (p *pipe) cancel(key string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if cancel, ok := p.underway[id]; ok {
+	if cancel, ok := p.underway[key]; ok {
 		cancel()
 	}
 }
@@ -197,7 +197,7 @@ func (p *pipe) cancel(id string) {
 func (p *pipe) send(ctx context.Context, raw []byte, m message, h http.Header) {
 	waiting := map[string]bool{}
 	for _, id := range m.ids {
-		waiting[id] = true
+		waiting[idKey(id)] = true
 	}
 	err := p.exchange(ctx, raw, m, h, waiting)
 	if ctx.Err() != nil {
@@ -211,7 +211,7 @@ func (p *pipe) send(ctx context.Context, raw []byte, m message, h http.Header) {
 	}
 	p.log.Warn("karukan did not answer a message", "method", m.method, "error", err)
 	for _, id := range m.ids {
-		if waiting[id] {
+		if waiting[idKey(id)] {
 			p.write(errorAnswer(id, codeNoAnswer, err.Error()))
 		}
 	}
@@ -235,7 +235,7 @@ func (p *pipe) exchange(ctx context.Context, raw []byte, m message, h http.Heade
 func (p *pipe) tooLong(id json.RawMessage) {
 	p.log.Warn("a message from the client is too long to send", "most", maxMessage)
 	if id != nil {
-		p.write(errorAnswer(compact(id), codeTooLong, fmt.Sprintf("%v: it has more than %d bytes, the most karukan takes", errTooLong, maxMessage)))
+		p.write(errorAnswer(id, codeTooLong, fmt.Sprintf("%v: it has more than %d bytes, the most karukan takes", errTooLong, maxMessage)))
 	}
 }
 

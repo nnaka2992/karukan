@@ -21,8 +21,8 @@ type answer struct {
 	responses []response
 }
 
-// response is a response in an answer: the id of the request it answers,
-// as compact JSON, and the protocol version of its result, which only
+// response is a response in an answer: the key (idKey) of the request it
+// answers, and the protocol version of its result, which only
 // initialize's result has.
 type response struct {
 	id, version string
@@ -55,7 +55,7 @@ func readAnswer(raw []byte) (answer, error) {
 	for _, w := range messages {
 		// A request or a notification has a method; a response, none.
 		if w.Method == "" && w.ID != nil {
-			a.responses = append(a.responses, response{compact(w.ID), w.Result.ProtocolVersion})
+			a.responses = append(a.responses, response{idKey(w.ID), w.Result.ProtocolVersion})
 		}
 	}
 	return a, nil
@@ -275,9 +275,9 @@ func ascii(s string) string {
 	return string(b)
 }
 
-// errorAnswer is a JSON-RPC error answer to the request id (compact JSON)
-// with code, and message made ASCII.
-func errorAnswer(id string, code int, message string) []byte {
+// errorAnswer is a JSON-RPC error answer to the request id with code, and
+// message made ASCII.
+func errorAnswer(id json.RawMessage, code int, message string) []byte {
 	type jsonError struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
@@ -286,6 +286,6 @@ func errorAnswer(id string, code int, message string) []byte {
 		JSONRPC string          `json:"jsonrpc"`
 		ID      json.RawMessage `json:"id"`
 		Error   jsonError       `json:"error"`
-	}{"2.0", json.RawMessage(id), jsonError{code, ascii(message)}})
+	}{"2.0", id, jsonError{code, ascii(message)}})
 	return raw
 }

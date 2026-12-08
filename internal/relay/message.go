@@ -15,13 +15,13 @@ import (
 // notifications/cancelled, the request it cancels. A batch, of protocol
 // versions before 2025-06-18, has only its requests.
 type message struct {
-	// ids are the ids of its requests, as compact JSON.
-	ids     []string
+	// ids are the ids of its requests, as the client wrote them.
+	ids     []json.RawMessage
 	method  string
 	name    string
 	version string
-	// cancels is the id of the request that notifications/cancelled
-	// cancels, as compact JSON; "" for any other message.
+	// cancels is the key (idKey) of the request that
+	// notifications/cancelled cancels; "" for any other message.
 	cancels string
 }
 
@@ -66,25 +66,32 @@ func parse(raw []byte) (message, error) {
 	case "resources/read":
 		m.name = w.Params.URI
 	case "notifications/cancelled":
-		m.cancels = compact(w.Params.RequestID)
+		m.cancels = idKey(w.Params.RequestID)
 	}
 	return m, nil
 }
 
 // requestIDs is the id of w when w is a request: it has a method and an
 // id. A notification has no id, and a response no method.
-func (w wire) requestIDs() []string {
+func (w wire) requestIDs() []json.RawMessage {
 	if w.Method == "" || w.ID == nil {
 		return nil
 	}
-	return []string{compact(w.ID)}
+	return []json.RawMessage{w.ID}
 }
 
-// compact is raw, part of a valid JSON value, without spaces; "" for none.
-func compact(raw json.RawMessage) string {
-	var b bytes.Buffer
-	_ = json.Compact(&b, raw) // raw is valid JSON, or empty
-	return b.String()
+// idKey is raw, an id from a valid JSON value, spelled one way, to match
+// a request with its response: the server may spell the id otherwise than
+// the client did, such as a letter the client escaped (\u00e9) as itself,
+// or 1.0 as 1. "" for none.
+func idKey(raw json.RawMessage) string {
+	if raw == nil {
+		return ""
+	}
+	var v any
+	_ = json.Unmarshal(raw, &v) // raw is valid JSON
+	key, _ := json.Marshal(v)   // never fails: v was read from JSON
+	return string(key)
 }
 
 // modern is the first protocol version whose requests name their method

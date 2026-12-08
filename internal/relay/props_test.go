@@ -115,45 +115,53 @@ func jsonID() *rapid.Generator[any] {
 // not, and what parse must read of it.
 func drawMessage(t *rapid.T) ([]byte, message) {
 	kind := rapid.SampledFrom([]string{"request", "notification", "response"}).Draw(t, "kind")
-	members := map[string]any{"jsonrpc": "2.0"}
+	members := map[string]any{"jsonrpc": "2.0", "result": map[string]any{"id": "inner"}}
 	var want message
 	if kind != "response" {
+		delete(members, "result")
 		want.method = rapid.SampledFrom(methods[:len(methods)-1]).Draw(t, "method")
 		members["method"] = want.method
-		params := map[string]any{"arguments": map[string]any{"id": jsonID().Draw(t, "inner"), "x": rapid.String().Draw(t, "x")}}
-		if rapid.Bool().Draw(t, "meta") {
-			want.version = rapid.StringMatching(`20[0-9]{2}-[0-9]{2}-[0-9]{2}`).Draw(t, "version")
-			params["_meta"] = map[string]any{"io.modelcontextprotocol/protocolVersion": want.version}
-		}
-		name := rapid.String().Draw(t, "name")
-		switch want.method {
-		case "tools/call", "prompts/get":
-			want.name, params["name"] = name, name
-		case "resources/read":
-			want.name, params["uri"] = name, name
-		case "notifications/cancelled":
-			id := jsonID().Draw(t, "cancelled")
-			want.cancels, params["requestId"] = string(must(json.Marshal(id))), id
-		}
-		members["params"] = params
-	} else {
-		members["result"] = map[string]any{"id": "inner"}
+		members["params"] = drawParams(t, &want)
 	}
 	if kind != "notification" {
 		id := jsonID().Draw(t, "id")
 		members["id"] = id
 		if kind == "request" {
-			want.ids = []string{string(must(json.Marshal(id)))}
+			want.ids = []json.RawMessage{must(json.Marshal(id))}
 		}
 	}
 	return encode(t, members), want
 }
 
+// drawParams draws the params of a message of want.method, and sets in
+// want what parse must read of them: the version in their _meta, the name
+// the method acts on, the request notifications/cancelled cancels.
+func drawParams(t *rapid.T, want *message) map[string]any {
+	params := map[string]any{"arguments": map[string]any{"id": jsonID().Draw(t, "inner"), "x": rapid.String().Draw(t, "x")}}
+	if rapid.Bool().Draw(t, "meta") {
+		want.version = rapid.StringMatching(`20[0-9]{2}-[0-9]{2}-[0-9]{2}`).Draw(t, "version")
+		params["_meta"] = map[string]any{"io.modelcontextprotocol/protocolVersion": want.version}
+	}
+	name := rapid.String().Draw(t, "name")
+	switch want.method {
+	case "tools/call", "prompts/get":
+		want.name, params["name"] = name, name
+	case "resources/read":
+		want.name, params["uri"] = name, name
+	case "notifications/cancelled":
+		if rapid.Bool().Draw(t, "names one") {
+			id := jsonID().Draw(t, "cancelled")
+			want.cancels, params["requestId"] = idKey(must(json.Marshal(id))), id
+		}
+	}
+	return params
+}
+
 // encode writes members as one JSON object, in an order rapid draws, with
-// spaces between its tokens or not.
+// spaces or newlines between its tokens, or not.
 func encode(t *rapid.T, members map[string]any) []byte {
 	keys := rapid.Permutation(sortedKeys(members)).Draw(t, "order")
-	sep := rapid.SampledFrom([]string{"", " ", "\t "}).Draw(t, "space")
+	sep := rapid.SampledFrom([]string{"", " ", "\t ", "\n  "}).Draw(t, "space")
 	var b bytes.Buffer
 	b.WriteString("{" + sep)
 	for i, k := range keys {
@@ -216,7 +224,7 @@ func TestParse(t *testing.T) {
 }
 
 func messagesEqual(a, b message) bool {
-	return strings.Join(a.ids, " ") == strings.Join(b.ids, " ") && a.method == b.method && a.name == b.name &&
+	return string(must(json.Marshal(a.ids))) == string(must(json.Marshal(b.ids))) && a.method == b.method && a.name == b.name &&
 		a.version == b.version && a.cancels == b.cancels
 }
 
@@ -229,11 +237,11 @@ func TestFindID(t *testing.T) {
 		var w struct{ ID json.RawMessage }
 		_ = json.Unmarshal(raw, &w)
 		got := findID(bytes.NewReader(raw))
-		if compact(got) != compact(w.ID) || (want.ids != nil && compact(got) != want.ids[0]) {
+		if idKey(got) != idKey(w.ID) || (want.ids != nil && idKey(got) != idKey(want.ids[0])) {
 			t.Fatalf("findID(%s) = %s, want %s", raw, got, w.ID)
 		}
 		cut := rapid.IntRange(0, len(raw)).Draw(t, "cut")
-		if got := findID(bytes.NewReader(raw[:cut])); got != nil && compact(got) != compact(w.ID) {
+		if got := findID(bytes.NewReader(raw[:cut])); got != nil && idKey(got) != idKey(w.ID) {
 			t.Fatalf("findID(%s) = %s", raw[:cut], got)
 		}
 	})

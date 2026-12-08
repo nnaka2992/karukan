@@ -253,3 +253,18 @@ func within(t *testing.T, f func()) {
 		t.Fatal("it did not return within 10 seconds")
 	}
 }
+
+// An answer that spells the request's id otherwise answers it all the
+// same: the request gets no second answer. The client escapes each
+// character of the id, the server none.
+func TestAnIDSpelledOtherwise(t *testing.T) {
+	t.Parallel()
+	answer := `{"jsonrpc":"2.0","id":"<é>","result":{}}`
+	c := answering(t, with(http.StatusOK, "application/json", answer))
+	escaped := strings.ReplaceAll(`"Ux003cUx00e9Ux003e"`, "Ux", `\`+"u")
+	c.send(t, `{"jsonrpc": "2.0", "id": `+escaped+`, "method": "tools/list"}`)
+	if got := c.readLine(t); got != answer+"\n" {
+		t.Fatalf("relayed %q", got)
+	}
+	isError(t, c.ask(t, "{"), nil, codeParse, "the message is not JSON")
+}
