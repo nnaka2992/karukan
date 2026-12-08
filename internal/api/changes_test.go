@@ -137,20 +137,16 @@ func TestTheOperationsAreLimited(t *testing.T) {
 	}
 }
 
-// Without the day's partition of requests, a change fails at its last
-// INSERT (SQLSTATE 23514): 500, nothing written.
-func TestAChangeWithoutTheDaysPartitionIsAnInternalError(t *testing.T) {
+// A change whose last INSERT, of its key, fails: 500, nothing written.
+func TestAChangeWhoseKeyCannotBeStoredIsAnInternalError(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	f := e.changeFixture(t)
-	e.exec(t, `DO $$ DECLARE p regclass; BEGIN
-		FOR p IN SELECT inhrelid::regclass FROM pg_inherits WHERE inhparent = 'requests'::regclass LOOP
-			EXECUTE format('DROP TABLE %s', p);
-		END LOOP; END $$`)
+	e.exec(t, "REVOKE INSERT ON requests FROM karukan_service")
 	before := e.written(t)
 	e.post(t, f.path(), newKey(), `{"operations": [{"op": "create_task", "ref": "t1", "version": "`+f.version+`"}]}`).refused(t, 500, "internal", "")
 	e.unchanged(t, before)
-	if e.rows(t, "tasks") != 0 || !strings.Contains(e.logged.String(), "no partition of relation") {
+	if e.rows(t, "tasks") != 0 || !strings.Contains(e.logged.String(), "permission denied for table requests") {
 		t.Fatalf("tasks %d; logged %s", e.rows(t, "tasks"), e.logged)
 	}
 }

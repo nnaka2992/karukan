@@ -2,6 +2,7 @@ package changes
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -231,13 +232,18 @@ func (e *env) copyTo(t *testing.T, other *env) {
 	}
 }
 
+// rowsOf is what digests reads of a table, when not every column: a key's
+// created_at is when it was stored, which a replay cannot repeat.
+var rowsOf = map[string]string{"requests": "(SELECT key, digest, response FROM requests)"}
+
 // digests are every table's rows, as text.
 func (e *env) digests(t *testing.T) []string {
 	t.Helper()
 	var out []string
 	for _, table := range tables {
 		var d string
-		if err := e.admin.QueryRow(t.Context(), `SELECT count(*) || ':' || md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) FROM `+table+` x`).Scan(&d); err != nil {
+		rows := cmp.Or(rowsOf[table], table)
+		if err := e.admin.QueryRow(t.Context(), `SELECT count(*) || ':' || md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) FROM `+rows+` x`).Scan(&d); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, table+"="+d)

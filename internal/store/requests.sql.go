@@ -7,8 +7,6 @@ package store
 
 import (
 	"context"
-
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const insertRequest = `-- name: InsertRequest :execrows
@@ -18,7 +16,7 @@ ON CONFLICT DO NOTHING
 `
 
 type InsertRequestParams struct {
-	Key      pgtype.UUID
+	Key      string
 	Digest   []byte
 	Response []byte
 }
@@ -36,23 +34,19 @@ func (q *Queries) InsertRequest(ctx context.Context, db DBTX, arg InsertRequestP
 
 const lookupRequest = `-- name: LookupRequest :one
 
-SELECT now()::timestamptz AS now, r.digest, r.response
-  FROM (SELECT) AS one
-  LEFT JOIN requests AS r ON r.key = $1::uuid
+SELECT digest, response FROM requests WHERE key = $1
 `
 
 type LookupRequestRow struct {
-	Now      pgtype.Timestamptz
 	Digest   []byte
 	Response []byte
 }
 
 // Idempotency keys (internal/call).
-// LookupRequest reads a key's stored request, if any, with the database's
-// now() (the transaction's start), which a new key's time is checked against.
-func (q *Queries) LookupRequest(ctx context.Context, db DBTX, key pgtype.UUID) (LookupRequestRow, error) {
+// LookupRequest reads a key's stored request: no row for a new key.
+func (q *Queries) LookupRequest(ctx context.Context, db DBTX, key string) (LookupRequestRow, error) {
 	row := db.QueryRow(ctx, lookupRequest, key)
 	var i LookupRequestRow
-	err := row.Scan(&i.Now, &i.Digest, &i.Response)
+	err := row.Scan(&i.Digest, &i.Response)
 	return i, err
 }

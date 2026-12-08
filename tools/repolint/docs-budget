@@ -1,4 +1,4 @@
 # The most lines the Markdown files (.md, .markdown) may have in all
 # (tools/repolint). Lower it when the docs shrink. A branch that raises it
 # needs a line "Docs-Budget-Raise: <new budget> <why>" in a commit message.
-454
+422

@@ -3,6 +3,7 @@ package call
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -10,14 +11,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nnaka2992/karukan/internal/dbtest"
-	"github.com/nnaka2992/karukan/internal/id"
 	"github.com/nnaka2992/karukan/internal/idempotency"
 	"github.com/nnaka2992/karukan/internal/problem"
 )
@@ -117,8 +116,9 @@ func makeWorkflow(runs *atomic.Int32) func(context.Context, pgx.Tx) (int, any, e
 	}
 }
 
+// newCall is a call with a new key: any string a client may choose.
 func newCall(body func(context.Context, pgx.Tx) (int, any, error)) Call {
-	return Call{Key: id.V7(time.Now()), Digest: idempotency.Digest("TEST", []byte("a")), Body: body}
+	return Call{Key: "call " + rand.Text(), Digest: idempotency.Digest("TEST", []byte("a")), Body: body}
 }
 
 // isProblem says whether r is the problem of type typ (and code, if not
@@ -181,36 +181,21 @@ func TestTheSameKeyWithOtherContentIsRefused(t *testing.T) {
 	}
 }
 
-func TestANewKeyOutOfTheWindowIsRefusedAndNotStored(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	var runs atomic.Int32
-	for _, at := range []time.Duration{-6 * time.Minute, 6 * time.Minute, -2 * time.Hour} {
-		c := newCall(makeWorkflow(&runs))
-		c.Key = id.V7(time.Now().Add(at))
-		if r := e.runner.Run(t.Context(), c); !isProblem(r, 400, "/problems/idempotency-key", "KEY_OUT_OF_WINDOW") {
-			t.Fatalf("Run(now%+v) = %d %s", at, r.Status, r.Body)
-		}
-	}
-	if runs.Load() != 0 || e.written(t) != [2]int{0, 0} {
-		t.Fatalf("the body ran %d times; workflows and requests %v", runs.Load(), e.written(t))
-	}
-}
-
-// The window is for new keys: a stored key is answered however old it is
-// (requests keeps the day before's).
-func TestAStoredKeyIsAnsweredOutOfTheWindow(t *testing.T) {
+// A key is the string as the client sent it: one that differs only in case
+// is another key.
+func TestAKeyIsTheExactString(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	var runs atomic.Int32
 	c := newCall(makeWorkflow(&runs))
-	c.Key = id.V7(time.Now().Add(-10 * time.Minute))
-	e.exec(t, `INSERT INTO requests VALUES ($1, $2, '{"status": 201, "body": {"id": "old"}}')`, c.Key, c.Digest)
-	if r := e.runner.Run(t.Context(), c); r.Status != 201 || r.Problem || string(r.Body) != `{"id":"old"}` {
-		t.Fatalf("Run = %d %s", r.Status, r.Body)
+	c.Key = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+	first := e.runner.Run(t.Context(), c)
+	c.Key = "0193A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5B"
+	if second := e.runner.Run(t.Context(), c); first.Status != 201 || second.Status != 201 || bytes.Equal(first.Body, second.Body) {
+		t.Fatalf("Run = %d %s, then %d %s", first.Status, first.Body, second.Status, second.Body)
 	}
-	if runs.Load() != 0 {
-		t.Fatalf("the body ran %d times", runs.Load())
+	if runs.Load() != 2 || e.written(t) != [2]int{2, 2} {
+		t.Fatalf("the body ran %d times; workflows and requests %v", runs.Load(), e.written(t))
 	}
 }
 
@@ -279,17 +264,13 @@ func TestABodyThatIsNotJSONFails(t *testing.T) {
 	e.fails(t, e.runner.Run(t.Context(), c), 500, "unsupported type")
 }
 
-// The day's partition of requests is not there: every write fails at its
-// last INSERT (the API specification's operations note).
-func TestAMissingPartitionFails(t *testing.T) {
+// The key's INSERT, the call's last, fails: nothing is written.
+func TestAFailedInsertOfTheKeyWritesNothing(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	e.exec(t, `DO $$ DECLARE p regclass; BEGIN
-		FOR p IN SELECT inhrelid::regclass FROM pg_inherits WHERE inhparent = 'requests'::regclass LOOP
-			EXECUTE format('DROP TABLE %s', p);
-		END LOOP; END $$`)
+	e.exec(t, "REVOKE INSERT ON requests FROM karukan_service")
 	var runs atomic.Int32
-	e.fails(t, e.runner.Run(t.Context(), newCall(makeWorkflow(&runs))), 500, "no partition of relation")
+	e.fails(t, e.runner.Run(t.Context(), newCall(makeWorkflow(&runs))), 500, "permission denied for table requests")
 }
 
 // A deferred foreign key fails at COMMIT.
@@ -378,7 +359,7 @@ func TestAStoredResponseThatCannotBeReadFails(t *testing.T) {
 		e := newEnv(t)
 		var runs atomic.Int32
 		c := newCall(makeWorkflow(&runs))
-		e.exec(t, `INSERT INTO requests VALUES ($1, $2, $3)`, c.Key, c.Digest, response)
+		e.exec(t, `INSERT INTO requests (key, digest, response) VALUES ($1, $2, $3)`, c.Key, c.Digest, response)
 		r := e.runner.Run(t.Context(), c)
 		if !isProblem(r, 500, "/problems/internal", "") || !strings.Contains(e.logged.String(), logged) || runs.Load() != 0 {
 			t.Fatalf("Run with %s stored = %d %s; logged %s", response, r.Status, r.Body, e.logged)
@@ -392,7 +373,7 @@ func TestAStoredResponseThatCannotBeReadFails(t *testing.T) {
 func insertKey(e *env, c *Call, digest []byte, runs *atomic.Int32) func(context.Context, pgx.Tx) (int, any, error) {
 	made := makeWorkflow(runs)
 	return func(ctx context.Context, tx pgx.Tx) (int, any, error) {
-		if _, err := e.pool.Exec(ctx, `INSERT INTO requests VALUES ($1, $2, '{"status": 201, "body": {"id": "theirs"}}')`, c.Key, digest); err != nil {
+		if _, err := e.pool.Exec(ctx, `INSERT INTO requests (key, digest, response) VALUES ($1, $2, '{"status": 201, "body": {"id": "theirs"}}')`, c.Key, digest); err != nil {
 			return 0, nil, err
 		}
 		return made(ctx, tx)
@@ -436,7 +417,7 @@ func TestAKeyCommittedMeanwhileWithOtherContentIsRefused(t *testing.T) {
 func relook(e *env, c *Call, before []byte, rest func(context.Context, pgx.Tx) (int, any, error)) func(context.Context, pgx.Tx) (int, any, error) {
 	return func(ctx context.Context, tx pgx.Tx) (int, any, error) {
 		if before != nil {
-			if _, err := e.pool.Exec(ctx, `INSERT INTO requests VALUES ($1, $2, '{"status": 201, "body": {"id": "theirs"}}')`, c.Key, before); err != nil {
+			if _, err := e.pool.Exec(ctx, `INSERT INTO requests (key, digest, response) VALUES ($1, $2, '{"status": 201, "body": {"id": "theirs"}}')`, c.Key, before); err != nil {
 				return 0, nil, err
 			}
 		}

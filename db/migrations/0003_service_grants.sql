@@ -7,12 +7,9 @@
 GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA public TO karukan_service;
 -- dbmate's own table: the service may read which migrations ran, not add one.
 REVOKE INSERT ON schema_migrations FROM karukan_service;
--- The tables made later in public get the same: later migrations' and
--- requests' partitions, which pg_partman makes (0002; INSERT and SELECT
--- through requests check only its own grants, so this is for reading a
--- partition directly). Default privileges cover only the tables of the role
--- that runs this: postgres, which runs the migrations and pg_partman's
--- background worker (docs/deployment.md).
+-- The tables later migrations make in public get the same. Default
+-- privileges cover only the tables of the role that runs this: the one role
+-- that runs every migration (docs/deployment.md).
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT ON TABLES TO karukan_service;
 
 -- migrate:down

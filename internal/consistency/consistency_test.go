@@ -9,18 +9,23 @@ import (
 	"testing"
 )
 
+// digest is a digest of an image, and other another.
+var digest, other = "sha256:" + strings.Repeat("ab", 32), "sha256:" + strings.Repeat("cd", 32)
+
 // files names every version once, all in step.
 var files = Files{
 	Mise: "[tools]\ngo = \"1.27.3\"\n\"github:golangci/golangci-lint\" = \"2.15.0\"\n" +
 		"\"github:amacneil/dbmate\" = \"2.38.1\"\n\"github:sqlc-dev/sqlc\" = \"1.31.1\"\n",
 	Workflow: "    container: docker.io/library/golang:1.27.3-trixie@sha256:ab\n" +
 		"    env:\n      GOLANGCI_LINT_VERSION: \"2.15.0\"\n      DBMATE_VERSION: \"2.38.1\"\n      SQLC_VERSION: \"1.31.1\"\n" +
-		"  example:\n    container: docker.io/library/node:26.13.1-trixie-slim@sha256:cd\n",
+		"      KARUKAN_TEST_DATABASE_URL: postgres://postgres:karukan@postgres:5432/postgres\n" +
+		"    services:\n      postgres:\n        image: docker.io/library/postgres:18.7-trixie@" + digest + "\n" +
+		"  example:\n    container: docker.io/library/node:26.13.1-trixie-slim@sha256:cd\n" +
+		"    services:\n      postgres:\n        image: docker.io/library/postgres:18.7-trixie@" + digest + "\n",
 	Dockerfile: "FROM docker.io/library/golang:1.27.3-trixie@sha256:ab AS go\n",
 	GoMod:      "module example.com/m\n\ngo 1.27.3\n",
-	TestDB: "# from postgres:17.1 once\nFROM docker.io/library/postgres:18.7-trixie@sha256:ab\n" +
-		"RUN apt-get install -y postgresql-18-partman=5.5.1-1.pgdg13+1\n",
-	Readme: "The PostgreSQL the records are in.\nTests use PostgreSQL 18.7 with pg_partman 5.5.1.\n" +
+	Readme: "The PostgreSQL the records are in.\nTests use PostgreSQL 18.7.\n" +
+		"docker run -d -p 127.0.0.1:5432:5432 docker.io/library/postgres:18.7-trixie@" + digest + " \\\n" +
 		"The example needs Node.js 22.18 or later; Node.js runs it with type stripping.\n" +
 		"CI runs the example on Node.js 26.13.1.\n",
 }
@@ -54,29 +59,24 @@ func TestCheckFindsEachPlace(t *testing.T) {
 			[]string{"dbmate: ci.yml names no version"}},
 		{"sqlc", func(f *Files) { f.Mise = strings.Replace(f.Mise, "\"1.31.1\"", "\"1.30.0\"", 1) },
 			[]string{"sqlc: ci.yml has 1.31.1, mise.toml has 1.30.0"}},
-		{"postgres", func(f *Files) { f.Readme = strings.Replace(f.Readme, "18.7", "18.6", 1) },
-			[]string{"postgres: README.md has 18.6, ci/postgres/Dockerfile has 18.7"}},
-		{"postgres FROM", func(f *Files) { f.TestDB = strings.Replace(f.TestDB, "postgres:18.7", "postgres:18.8", 1) },
-			[]string{"postgres: README.md has 18.7, ci/postgres/Dockerfile has 18.8"}},
-		{"no postgres FROM", func(f *Files) { f.TestDB = strings.Replace(f.TestDB, "FROM", "#", 1) },
-			[]string{"postgres: ci/postgres/Dockerfile names no version", "postgres major: ci/postgres/Dockerfile's FROM names no version"}},
+		{"postgres", func(f *Files) { f.Readme = strings.Replace(f.Readme, "PostgreSQL 18.7", "PostgreSQL 18.6", 1) },
+			[]string{"postgres: README.md has 18.6, ci.yml has 18.7"}},
 		{"stale readme postgres", func(f *Files) { f.Readme += "It was PostgreSQL 18.6.\n" },
-			[]string{"postgres: README.md has 18.6, ci/postgres/Dockerfile has 18.7"}},
-		{"pg_partman", func(f *Files) { f.TestDB = strings.Replace(f.TestDB, "=5.5.1-", "=5.5.2-", 1) },
-			[]string{"pg_partman: README.md has 5.5.1, ci/postgres/Dockerfile has 5.5.2"}},
-		{"pg_partman in a comment", func(f *Files) {
-			f.TestDB = "# was postgresql-18-partman=5.5.1-1\n" + strings.Replace(f.TestDB, "=5.5.1-", "=5.4.0-", 1)
-		}, []string{"pg_partman: README.md has 5.5.1, ci/postgres/Dockerfile has 5.4.0"}},
-		{"pg_partman for another major", func(f *Files) { f.TestDB = strings.Replace(f.TestDB, "postgresql-18-", "postgresql-17-", 1) },
-			[]string{"postgres major: ci/postgres/Dockerfile's pg_partman package has 17, ci/postgres/Dockerfile's FROM has 18"}},
-		{"no pg_partman package", func(f *Files) {
-			f.TestDB = strings.Replace(f.TestDB, "postgresql-18-partman=", "postgresql-18-partman ", 1)
-		},
-			[]string{"postgres major: ci/postgres/Dockerfile's pg_partman package names no version", "pg_partman: ci/postgres/Dockerfile names no version"}},
-		{"stale readme pg_partman", func(f *Files) { f.Readme += "It was pg_partman 5.4.0.\n" },
-			[]string{"pg_partman: README.md has 5.4.0, ci/postgres/Dockerfile has 5.5.1"}},
-		{"no readme pg_partman", func(f *Files) { f.Readme = strings.Replace(f.Readme, "pg_partman 5.5.1", "pg_partman", 1) },
-			[]string{"pg_partman: README.md names no version"}},
+			[]string{"postgres: README.md has 18.6, ci.yml has 18.7"}},
+		{"no readme postgres", func(f *Files) { f.Readme = strings.Replace(f.Readme, "PostgreSQL 18.7", "PostgreSQL", 1) },
+			[]string{"postgres: README.md names no version"}},
+		{"ci image", func(f *Files) { f.Workflow = strings.Replace(f.Workflow, "postgres:18.7", "postgres:18.8", 1) }, []string{
+			"postgres image: ci.yml has 18.7-trixie@" + digest + ", ci.yml has 18.8-trixie@" + digest,
+			"postgres image: README.md has 18.7-trixie@" + digest + ", ci.yml has 18.8-trixie@" + digest,
+			"postgres: README.md has 18.7, ci.yml has 18.8"}},
+		{"readme digest", func(f *Files) { f.Readme = strings.Replace(f.Readme, digest, other, 1) },
+			[]string{"postgres image: README.md has 18.7-trixie@" + other + ", ci.yml has 18.7-trixie@" + digest}},
+		{"ci image without a digest", func(f *Files) { f.Workflow = strings.Replace(f.Workflow, "@"+digest, "", 1) },
+			[]string{"postgres image: ci.yml (postgres:18.7-trixie) names no version"}},
+		{"no ci image", func(f *Files) { f.Workflow = strings.ReplaceAll(f.Workflow, "library/postgres:", "library/pg:") },
+			[]string{"postgres image: ci.yml names no version", "postgres: ci.yml names no version"}},
+		{"no readme image", func(f *Files) { f.Readme = strings.Replace(f.Readme, "library/postgres:", "postgres:", 1) },
+			[]string{"postgres image: README.md names no version"}},
 		{"node", func(f *Files) { f.Readme = strings.Replace(f.Readme, "on Node.js 26.13.1", "on Node.js 26.13.0", 1) },
 			[]string{"node: README.md has 26.13.0, ci.yml has 26.13.1"}},
 		{"node image", func(f *Files) { f.Workflow = strings.Replace(f.Workflow, "node:26.13.1", "node:24.11.1", 1) },
@@ -105,12 +105,14 @@ func TestCheckFindsEachPlace(t *testing.T) {
 	}
 }
 
-func TestTestDBVersions(t *testing.T) {
-	if pg, partman := TestDBVersions(files.TestDB); pg != "18.7" || partman != "5.5.1" {
-		t.Errorf("TestDBVersions = %q, %q", pg, partman)
+func TestTestDBVersion(t *testing.T) {
+	if pg := TestDBVersion(files.Workflow); pg != "18.7" {
+		t.Errorf("TestDBVersion = %q", pg)
 	}
-	if pg, partman := TestDBVersions("# postgres:18.7 postgresql-18-partman=5.5.1-1\n"); pg != "" || partman != "" {
-		t.Errorf("TestDBVersions(comments) = %q, %q", pg, partman)
+	for _, workflow := range []string{"url: postgres://postgres:5432/postgres\n", "image: postgres:18.7\n", "library/postgres:latest\n"} {
+		if pg := TestDBVersion(workflow); pg != "" {
+			t.Errorf("TestDBVersion(%q) = %q", workflow, pg)
+		}
 	}
 }
 

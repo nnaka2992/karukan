@@ -1,8 +1,8 @@
 // Package idempotency is the request side of karukan's idempotency keys:
-// the Idempotency-Key header (a UUID version 7 the client makes), the window
-// a new key's time must fall in, and the digest that tells a retry of a
-// request from other content under the same key. internal/call runs the
-// lookup and the storing.
+// the Idempotency-Key header (any string the client chooses, within
+// ParseKey's rule), and the digest that tells a retry of a request from
+// other content under the same key. internal/call runs the lookup and the
+// storing.
 package idempotency
 
 import (
@@ -11,40 +11,33 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"time"
+	"strings"
 
-	"github.com/jackc/pgx/v5/pgtype"
-
-	"github.com/nnaka2992/karukan/internal/id"
 	"github.com/nnaka2992/karukan/internal/problem"
 )
 
-// Window is how far a new key's time may be from the database's now(),
-// either way.
-const Window = 5 * time.Minute
+// MaxKeyLength is the most characters a key has.
+const MaxKeyLength = 255
 
-// ParseKey reads the Idempotency-Key header's value: a 400 (KEY_MISSING,
-// KEY_NOT_UUIDV7) when it is not a UUID version 7.
-func ParseKey(header string) (pgtype.UUID, error) {
-	if header == "" {
-		return pgtype.UUID{}, problem.Key("KEY_MISSING", "every write needs an Idempotency-Key header")
+// ParseKey reads the Idempotency-Key header's value. The key is the value
+// without the spaces and tabs around it, which HTTP drops: 1 to
+// MaxKeyLength characters, each from 0x20 to 0x7E. Without a key, it is a
+// 400 KEY_MISSING; a key that breaks the rule is a 400 KEY_INVALID.
+func ParseKey(header string) (string, error) {
+	key := strings.Trim(header, " \t")
+	if key == "" {
+		return "", problem.Key("KEY_MISSING", "every write needs an Idempotency-Key header")
 	}
-	key, ok := id.Parse(header)
-	if !ok || !id.IsV7(key) {
-		return pgtype.UUID{}, problem.Key("KEY_NOT_UUIDV7", "the idempotency key must be a UUID version 7")
+	if len(key) > MaxKeyLength || strings.IndexFunc(key, unprintable) >= 0 {
+		return "", problem.Key("KEY_INVALID", "the idempotency key must be 1 to 255 characters from 0x20 to 0x7E")
 	}
 	return key, nil
 }
 
-// InWindow says whether key's time is within Window of now, either way.
-func InWindow(key pgtype.UUID, now time.Time) bool {
-	d := id.Time(key).Sub(now)
-	return -Window <= d && d <= Window
-}
-
-// OutOfWindow is the 400 for a new key whose time is not InWindow.
-func OutOfWindow() *problem.Problem {
-	return problem.Key("KEY_OUT_OF_WINDOW", "a new idempotency key's time must be within 5 minutes of the server's")
+// unprintable says whether r is outside 0x20 to 0x7E. A byte that is not
+// UTF-8 is utf8.RuneError, outside too.
+func unprintable(r rune) bool {
+	return r < 0x20 || r > 0x7e
 }
 
 // Parse reads the one JSON value raw holds, with nothing after it: objects

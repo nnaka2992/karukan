@@ -15,7 +15,7 @@ karukan is a workflow-rule engine for kanban boards, with an HTTP JSON API and i
 
 ## Requirements
 
-- PostgreSQL 18.7 with pg_partman 5.5.1. `ci/postgres/Dockerfile` builds an image with both.
+- PostgreSQL 18, with no extension. The tests run on PostgreSQL 18.7.
 - Go and dbmate, at the versions in `mise.toml`.
 - Node.js 22.18 or later, for the TypeScript example in `examples/`. CI runs the example on Node.js 26.13.1.
 
@@ -25,11 +25,9 @@ From the root of a clone, with Docker and [mise](https://mise.jdx.dev), start Po
 
 ```sh
 mise install
-docker build -t karukan-postgres ci/postgres
 docker run -d --name karukan-postgres -p 127.0.0.1:5432:5432 \
-	-e POSTGRES_PASSWORD=karukan -e POSTGRES_DB=karukan karukan-postgres \
-	-c shared_preload_libraries=pg_partman_bgw \
-	-c pg_partman_bgw.dbname=karukan -c pg_partman_bgw.role=postgres
+	-e POSTGRES_PASSWORD=karukan -e POSTGRES_DB=karukan \
+	docker.io/library/postgres:18.7-trixie@sha256:eb63372c1e05c755f55fa30cbd07aecc443676fc6c0fa90b9002d01537841e1a
 until docker exec karukan-postgres pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done
 docker exec karukan-postgres psql -U postgres \
 	-c 'CREATE ROLE karukan_service NOLOGIN' \

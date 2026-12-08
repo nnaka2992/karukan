@@ -8,12 +8,11 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
-	"time"
+	"unicode"
 
 	"pgregory.net/rapid"
-
-	"github.com/nnaka2992/karukan/internal/id"
 )
 
 // TestMain fixes rapid's seed, so the properties check the same cases on
@@ -26,30 +25,66 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// A key carries a time within Window of now exactly when the window says so.
-func TestInWindowIsTheDistance(t *testing.T) {
+// runesIn are the runes from lo to hi.
+func runesIn(lo, hi uint16) *rapid.Generator[rune] {
+	return rapid.RuneFrom(nil, &unicode.RangeTable{R16: []unicode.Range16{{Lo: lo, Hi: hi, Stride: 1}}})
+}
+
+// keys are the keys a client may send: 1 to 255 characters from 0x20 to
+// 0x7E, with none of HTTP's whitespace around them.
+var keys = rapid.Custom(func(t *rapid.T) string {
+	first := string(runesIn(0x21, 0x7e).Draw(t, "first"))
+	if rapid.Bool().Draw(t, "one character") {
+		return first
+	}
+	middle := rapid.StringOfN(runesIn(0x20, 0x7e), 0, MaxKeyLength-2, -1).Draw(t, "middle")
+	return first + middle + string(runesIn(0x21, 0x7e).Draw(t, "last"))
+})
+
+// space is whitespace HTTP drops around a header's value.
+var space = rapid.StringMatching(`[ \t]{0,3}`)
+
+// Every key a client may send is read back, without the whitespace around
+// it.
+func TestParseKeyTakesEveryKey(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		now := time.UnixMicro(rapid.Int64Range(1e15, 4e15).Draw(t, "now"))
-		offset := time.Duration(rapid.Int64Range(-int64(time.Hour), int64(time.Hour)).Draw(t, "offset"))
-		key := id.V7(now.Add(offset))
-		d := id.Time(key).Sub(now) // the key keeps milliseconds
-		if got, want := InWindow(key, now), d >= -Window && d <= Window; got != want {
-			t.Fatalf("InWindow(%v from now) = %v", d, got)
+		key := keys.Draw(t, "key")
+		header := space.Draw(t, "before") + key + space.Draw(t, "after")
+		if got, err := ParseKey(header); err != nil || got != key {
+			t.Fatalf("ParseKey(%q) = %q, %v", header, got, err)
 		}
 	})
 }
 
-// Every key a client makes is read back; another UUID never is.
-func TestParseKeyTakesUUIDv7Only(t *testing.T) {
+// others are what a key may not hold: a byte outside 0x20 to 0x7E, or a
+// character that Unicode counts as space and HTTP does not drop.
+var others = rapid.OneOf(
+	rapid.Map(rapid.Byte().Filter(func(b byte) bool { return b < 0x20 || b > 0x7e }), func(b byte) string { return string([]byte{b}) }),
+	rapid.SampledFrom([]string{"\u00a0", "\u0085", "\u2003", "\u3000", "\v", "\f", "\r", "\n"}),
+)
+
+// A key with any other byte in it, first, inside or last, or longer than
+// MaxKeyLength, is KEY_INVALID; whitespace alone is KEY_MISSING.
+func TestParseKeyRefusesWhatBreaksTheRule(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		key := id.V7(time.UnixMilli(rapid.Int64Range(0, 1<<48-1).Draw(t, "ms")))
-		if got, err := ParseKey(key.String()); err != nil || got != key {
-			t.Fatalf("ParseKey(%s) = %v, %v", key, got, err)
+		key := keys.Draw(t, "key")
+		at := rapid.IntRange(1, len(key)).Draw(t, "at")
+		inside := others.Draw(t, "inside")
+		// Around the key, HTTP drops a tab, and nothing else.
+		end := others.Filter(func(s string) bool { return s != "\t" }).Draw(t, "end")
+		for _, bad := range []string{
+			key[:at] + inside + key[at:] + "x",
+			end + key,
+			key + end,
+			key + strings.Repeat("x", MaxKeyLength+1-len(key)+rapid.IntRange(0, 10).Draw(t, "more")),
+		} {
+			if got, err := ParseKey(bad); code(err) != "KEY_INVALID" || got != "" {
+				t.Fatalf("ParseKey(%q) = %q, %v", bad, got, err)
+			}
 		}
-		other := key
-		other.Bytes[6] = rapid.SampledFrom([]byte{0x10, 0x40, 0x60, 0x80, 0xf0}).Draw(t, "version") | other.Bytes[6]&0x0f
-		if _, err := ParseKey(other.String()); code(err) != "KEY_NOT_UUIDV7" {
-			t.Fatalf("ParseKey(%s) = %v", other, err)
+		blank := space.Draw(t, "blank")
+		if got, err := ParseKey(blank); code(err) != "KEY_MISSING" || got != "" {
+			t.Fatalf("ParseKey(%q) = %q, %v", blank, got, err)
 		}
 	})
 }

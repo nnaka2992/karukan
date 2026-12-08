@@ -103,22 +103,6 @@ type Answer<T> =
   | { ok: true; status: number; body: T }
   | { ok: false; status: number; problem: Problem };
 
-// uuidv7 makes a UUID version 7, as RFC 9562 defines it. It holds a 48-bit
-// Unix time in milliseconds, the version 7, the variant 10, and random bits.
-// karukan accepts a new idempotency key only when its time is within 5
-// minutes of the database's clock.
-function uuidv7(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  const ms = Date.now();
-  const view = new DataView(bytes.buffer);
-  view.setUint16(0, Math.floor(ms / 2 ** 32));
-  view.setUint32(2, ms % 2 ** 32);
-  bytes[6] = 0x70 | (bytes[6] & 0x0f);
-  bytes[8] = 0x80 | (bytes[8] & 0x3f);
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
-}
-
 // Reply is a whole HTTP response: its status, its content type, and its body.
 type Reply = { status: number; type: string; text: string };
 
@@ -150,14 +134,14 @@ function exchange(method: string, path: string, headers: Record<string, string>,
 
 // send sends a request. It sends the request again after a 503, and after a
 // connection that broke before the response or during its body. karukan writes
-// nothing for a request that got a 503. A write keeps its idempotency key on
-// every attempt, so a retry never applies a write twice. If karukan wrote
-// the first attempt, the retry gets the stored response.
+// nothing for a request that got a 503. A write keeps its idempotency key, a
+// random UUID, on every attempt, so a retry never applies a write twice. If
+// karukan wrote the first attempt, the retry gets the stored response.
 async function send<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<Answer<T>> {
   const headers: Record<string, string> = {};
   if (method === "POST") {
     headers["Content-Type"] = "application/json";
-    headers["Idempotency-Key"] = uuidv7();
+    headers["Idempotency-Key"] = crypto.randomUUID();
   }
   const text = body === undefined ? undefined : JSON.stringify(body);
   const attempts = 5;

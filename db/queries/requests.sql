@@ -1,11 +1,8 @@
 -- Idempotency keys (internal/call).
 
--- LookupRequest reads a key's stored request, if any, with the database's
--- now() (the transaction's start), which a new key's time is checked against.
+-- LookupRequest reads a key's stored request: no row for a new key.
 -- name: LookupRequest :one
-SELECT now()::timestamptz AS now, r.digest, r.response
-  FROM (SELECT) AS one
-  LEFT JOIN requests AS r ON r.key = sqlc.arg(key)::uuid;
+SELECT digest, response FROM requests WHERE key = sqlc.arg(key);
 
 -- InsertRequest stores a key's first response. A call that committed the key
 -- meanwhile makes it insert nothing (0 rows), after waiting for that call to

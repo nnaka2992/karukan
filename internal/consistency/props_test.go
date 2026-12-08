@@ -30,18 +30,24 @@ var version = rapid.Custom(func(t *rapid.T) string {
 func TestCheckFindsOnlyTheChangedPlace(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		gov, lint, node := version.Draw(t, "go"), version.Draw(t, "lint"), version.Draw(t, "node")
-		dbmate, sqlc, partman := version.Draw(t, "dbmate"), version.Draw(t, "sqlc"), version.Draw(t, "partman")
-		major := rapid.IntRange(10, 99).Draw(t, "pg major")
-		pg := fmt.Sprintf("%d.%d", major, rapid.IntRange(0, 99).Draw(t, "pg minor"))
+		dbmate, sqlc := version.Draw(t, "dbmate"), version.Draw(t, "sqlc")
+		pgVersion := rapid.Custom(func(t *rapid.T) string {
+			return fmt.Sprintf("%d.%d", rapid.IntRange(10, 99).Draw(t, "major"), rapid.IntRange(0, 99).Draw(t, "minor"))
+		})
+		pg, digest := pgVersion.Draw(t, "pg"), rapid.Uint64().Draw(t, "digest")
+		ref := func(digest uint64) string { return fmt.Sprintf("%s-trixie@sha256:%064x", pg, digest) }
+		image := "docker.io/library/postgres:" + ref(digest)
+		readme := func(pg, image, node string) string {
+			return fmt.Sprintf("PostgreSQL %s\ndocker run %s \\\nCI runs the example on Node.js %s.\n", pg, image, node)
+		}
 		f := Files{
 			Mise: fmt.Sprintf("go = %q\n\"github:golangci/golangci-lint\" = %q\n\"github:amacneil/dbmate\" = %q\n\"github:sqlc-dev/sqlc\" = %q\n",
 				gov, lint, dbmate, sqlc),
-			Workflow: fmt.Sprintf("golang:%s-trixie\n  GOLANGCI_LINT_VERSION: %q\n  DBMATE_VERSION: %q\n  SQLC_VERSION: %q\n  container: node:%s-slim\n",
-				gov, lint, dbmate, sqlc, node),
+			Workflow: fmt.Sprintf("golang:%s-trixie\n  GOLANGCI_LINT_VERSION: %q\n  DBMATE_VERSION: %q\n  SQLC_VERSION: %q\n  container: node:%s-slim\n  image: %s\n",
+				gov, lint, dbmate, sqlc, node, image),
 			Dockerfile: fmt.Sprintf("FROM golang:%s-trixie\n", gov),
 			GoMod:      fmt.Sprintf("go %s\n", gov),
-			TestDB:     fmt.Sprintf("FROM postgres:%s-trixie\nRUN apt-get install postgresql-%d-partman=%s-1\n", pg, major, partman),
-			Readme:     fmt.Sprintf("PostgreSQL %s with pg_partman %s\nCI runs the example on Node.js %s.\n", pg, partman, node),
+			Readme:     readme(pg, image, node),
 		}
 		if got := Check(f); len(got) != 0 {
 			t.Fatalf("in step, Check = %q", got)
@@ -51,15 +57,18 @@ func TestCheckFindsOnlyTheChangedPlace(t *testing.T) {
 		want := fmt.Sprintf("go: Dockerfile has %s, mise.toml has %s", other, gov)
 		one(t, f, want)
 		f.Dockerfile = fmt.Sprintf("FROM golang:%s-trixie\n", gov)
-		otherPartman := version.Filter(func(v string) bool { return v != partman }).Draw(t, "other pg_partman")
-		f.Readme = fmt.Sprintf("PostgreSQL %s with pg_partman %s\nCI runs the example on Node.js %s.\n", pg, otherPartman, node)
-		want = fmt.Sprintf("pg_partman: README.md has %s, ci/postgres/Dockerfile has %s", otherPartman, partman)
+		otherPG := pgVersion.Filter(func(v string) bool { return v != pg }).Draw(t, "other pg")
+		f.Readme = readme(otherPG, image, node)
+		want = fmt.Sprintf("postgres: README.md has %s, ci.yml has %s", otherPG, pg)
 		one(t, f, want)
 		// A later, stale mention is found as well as the first.
-		f.Readme = fmt.Sprintf("PostgreSQL %s with pg_partman %s\nOnce pg_partman %s.\nCI runs the example on Node.js %s.\n", pg, partman, otherPartman, node)
+		f.Readme = readme(pg, image, node) + fmt.Sprintf("Once PostgreSQL %s.\n", otherPG)
 		one(t, f, want)
+		otherDigest := rapid.Uint64().Filter(func(d uint64) bool { return d != digest }).Draw(t, "other digest")
+		f.Readme = readme(pg, "docker.io/library/postgres:"+ref(otherDigest), node)
+		one(t, f, fmt.Sprintf("postgres image: README.md has %s, ci.yml has %s", ref(otherDigest), ref(digest)))
 		otherNode := version.Filter(func(v string) bool { return v != node }).Draw(t, "other node")
-		f.Readme = fmt.Sprintf("PostgreSQL %s with pg_partman %s\nCI runs the example on Node.js %s.\n", pg, partman, otherNode)
+		f.Readme = readme(pg, image, otherNode)
 		one(t, f, fmt.Sprintf("node: README.md has %s, ci.yml has %s", otherNode, node))
 	})
 }

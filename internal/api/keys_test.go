@@ -1,18 +1,21 @@
 package api
 
 import (
+	"bufio"
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/iotest"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/nnaka2992/karukan/internal/id"
 )
 
-func TestEveryWriteNeedsAUUIDv7Key(t *testing.T) {
+func TestEveryWriteNeedsAKey(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	project := e.created(t, "/projects", `{}`)["id"].(string)
@@ -29,28 +32,79 @@ func TestEveryWriteNeedsAUUIDv7Key(t *testing.T) {
 		"/wip-limits":                          `{"max_wip": 1}`,
 	} {
 		e.post(t, path, "", body).refused(t, 400, "idempotency-key", "KEY_MISSING")
-		e.post(t, path, "0193a1b2-c3d4-4e5f-8a9b-0c1d2e3f4a5b", body).refused(t, 400, "idempotency-key", "KEY_NOT_UUIDV7")
-		e.post(t, path, "k1", body).refused(t, 400, "idempotency-key", "KEY_NOT_UUIDV7")
+		e.post(t, path, strings.Repeat("k", 256), body).refused(t, 400, "idempotency-key", "KEY_INVALID")
+		e.post(t, path, "k\x80", body).refused(t, 400, "idempotency-key", "KEY_INVALID")
 		// The key is checked first: a body that is not JSON is not read.
 		e.post(t, path, "", "{").refused(t, 400, "idempotency-key", "KEY_MISSING")
 	}
 	e.unchanged(t, before)
 }
 
-// A new key's time is within 5 minutes of the database's now(); a refused
-// key is not stored.
-func TestANewKeyOutOfTheWindowIsRefused(t *testing.T) {
+// A key is any string of 1 to 255 characters from 0x20 to 0x7E that the
+// client chooses; a refused key is not stored.
+func TestAnyPrintableKeyIsTaken(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	for _, at := range []time.Duration{-6 * time.Minute, 6 * time.Minute} {
-		e.post(t, "/projects", id.V7(time.Now().Add(at)).String(), `{}`).refused(t, 400, "idempotency-key", "KEY_OUT_OF_WINDOW")
-		e.post(t, "/wip-limits", id.V7(time.Now().Add(at)).String(), `{"max_wip": 1}`).refused(t, 400, "idempotency-key", "KEY_OUT_OF_WINDOW")
+	for _, key := range []string{"café", "a\tb"} {
+		e.post(t, "/projects", key, `{}`).refused(t, 400, "idempotency-key", "KEY_INVALID")
 	}
 	e.unchanged(t, map[string]int{})
-	for _, at := range []time.Duration{-4 * time.Minute, 4 * time.Minute} {
-		if r := e.post(t, "/projects", id.V7(time.Now().Add(at)).String(), `{}`); r.status != 201 {
-			t.Fatalf("POST now%+v = %d %s", at, r.status, r.body)
+	for _, key := range []string{"k", "0193a1b2-c3d4-4e5f-8a9b-0c1d2e3f4a5b", "order 42: retry ~1", "!" + strings.Repeat(" ", 253) + "~"} {
+		if r := e.post(t, "/projects", key, `{}`); r.status != 201 {
+			t.Fatalf("POST with %q = %d %s", key, r.status, r.body)
 		}
+	}
+}
+
+// overTheWire sends a write to srv on a connection of its own, its key the
+// raw bytes of the Idempotency-Key header: Go's client would refuse to send
+// some of them. This exchange bypasses do, so the contract does not check it.
+func overTheWire(t *testing.T, srv *httptest.Server, key string) result {
+	t.Helper()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := fmt.Fprintf(conn, "POST /projects HTTP/1.1\r\nHost: karukan\r\nIdempotency-Key: %s\r\n"+
+		"Content-Length: 2\r\nConnection: close\r\n\r\n{}", key); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result{status: resp.StatusCode, contentType: resp.Header.Get("Content-Type"), body: string(body)}
+}
+
+// Over a real connection, the HTTP server drops the whitespace around the
+// key and refuses a control character other than a tab itself, with a
+// plain-text 400, before karukan reads the request. A tab or a byte above
+// 0x7E inside the key, or a key too long, reaches karukan: KEY_INVALID.
+func TestTheHTTPServerReadsTheKeyFirst(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	srv := httptest.NewServer(e.server.Handler())
+	defer srv.Close()
+	for _, key := range []string{"k\x7f", "a\x1fb", "a\x00b", "a\rb"} {
+		if r := overTheWire(t, srv, key); r.status != 400 || !strings.HasPrefix(r.contentType, "text/plain") {
+			t.Fatalf("key %q: %d %s %s", key, r.status, r.contentType, r.body)
+		}
+	}
+	for _, key := range []string{"a\tb", "caf\xc3\xa9", "k\xff", strings.Repeat("k", 256)} {
+		overTheWire(t, srv, key).refused(t, 400, "idempotency-key", "KEY_INVALID")
+	}
+	e.unchanged(t, map[string]int{})
+	if r := overTheWire(t, srv, " \t k1 \t "); r.status != 201 {
+		t.Fatalf("a key with whitespace around it: %d %s", r.status, r.body)
+	}
+	if r := overTheWire(t, srv, "k1"); r.status != 201 || e.rows(t, "projects") != 1 || e.rows(t, "requests") != 1 {
+		t.Fatalf("the key again: %d %s; %v", r.status, r.body, e.written(t))
 	}
 }
 
@@ -118,18 +172,14 @@ func TestARefusedCallsKeyIsFree(t *testing.T) {
 	}
 }
 
-// Without the day's partition of requests, every write fails at its last
-// INSERT (the API specification's operations note): 500, nothing written.
-func TestAMissingPartitionIsAnInternalError(t *testing.T) {
+// A write whose last INSERT, of its key, fails: 500, nothing written.
+func TestAFailedInsertOfTheKeyIsAnInternalError(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	e.exec(t, `DO $$ DECLARE p regclass; BEGIN
-		FOR p IN SELECT inhrelid::regclass FROM pg_inherits WHERE inhparent = 'requests'::regclass LOOP
-			EXECUTE format('DROP TABLE %s', p);
-		END LOOP; END $$`)
+	e.exec(t, "REVOKE INSERT ON requests FROM karukan_service")
 	e.post(t, "/projects", newKey(), `{}`).refused(t, 500, "internal", "")
 	e.unchanged(t, map[string]int{})
-	if !strings.Contains(e.logged.String(), "no partition of relation") {
+	if !strings.Contains(e.logged.String(), "permission denied for table requests") {
 		t.Fatalf("logged %s", e.logged)
 	}
 }

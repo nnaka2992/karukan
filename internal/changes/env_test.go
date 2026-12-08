@@ -134,7 +134,7 @@ func (e *env) prepare(t tb, s *Service, project rules.ID, key pgtype.UUID, req R
 	if err != nil {
 		t.Fatal(err)
 	}
-	return call.Call{Key: key, Digest: idempotency.Digest("POST /projects/"+idText(project)+"/changes", body),
+	return call.Call{Key: key.String(), Digest: idempotency.Digest("POST /projects/"+idText(project)+"/changes", body),
 		Lock: s.Lock(c), Body: s.Body(c)}, nil
 }
 

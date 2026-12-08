@@ -116,10 +116,9 @@ func TestTheWIPQueries(t *testing.T) {
 func TestTheRequestQueries(t *testing.T) {
 	t.Parallel()
 	ctx, db, q := t.Context(), service(t), New()
-	key := id.V7(time.Now())
-	row := must(q.LookupRequest(ctx, db, key))(t)
-	if row.Digest != nil || row.Response != nil || !row.Now.Valid || time.Since(row.Now.Time).Abs() > time.Minute {
-		t.Fatalf("LookupRequest of a new key = %+v", row)
+	key := "any key ~"
+	if row, err := q.LookupRequest(ctx, db, key); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("LookupRequest of a new key = %+v, %v", row, err)
 	}
 	request := InsertRequestParams{Key: key, Digest: []byte{1, 2}, Response: []byte(`{"status": 201}`)}
 	if n := must(q.InsertRequest(ctx, db, request))(t); n != 1 {
@@ -130,15 +129,22 @@ func TestTheRequestQueries(t *testing.T) {
 	if n := must(q.InsertRequest(ctx, db, request))(t); n != 0 {
 		t.Fatalf("InsertRequest again = %d", n)
 	}
-	row = must(q.LookupRequest(ctx, db, key))(t)
+	row := must(q.LookupRequest(ctx, db, key))(t)
 	if string(row.Digest) != "\x01\x02" || string(row.Response) != `{"status": 201}` {
 		t.Fatalf("LookupRequest = %+v", row)
 	}
-	// A key with no partition (a year ago) fails its INSERT.
-	request.Key = id.V7(time.Now().AddDate(-1, 0, 0))
-	_, err := q.InsertRequest(ctx, db, request)
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "23514" || pgErr.TableName != "requests" {
-		t.Fatalf("InsertRequest with no partition = %v", err)
+	// The key is the exact string, and keeps the time it was stored.
+	if _, err := q.LookupRequest(ctx, db, "ANY KEY ~"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("LookupRequest of the key in another case = %v", err)
+	}
+	var age time.Duration
+	if err := db.QueryRow(ctx, "SELECT now() - created_at FROM requests WHERE key = $1", key).Scan(&age); err != nil || age < 0 || age > time.Minute {
+		t.Fatalf("stored %v ago, %v", age, err)
+	}
+	// A request without a digest fails its INSERT.
+	_, err := q.InsertRequest(ctx, db, InsertRequestParams{Key: "another", Response: []byte(`{}`)})
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "23502" || pgErr.ColumnName != "digest" {
+		t.Fatalf("InsertRequest without a digest = %v", err)
 	}
 }
 
