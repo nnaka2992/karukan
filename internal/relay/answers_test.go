@@ -222,12 +222,34 @@ func TestATooLongMessage(t *testing.T) {
 // input reads lines ended by \n or \r\n, the last one ended or not.
 func TestInputLines(t *testing.T) {
 	in := input{bufio.NewReader(strings.NewReader("a\r\nb\n\n\rc\r\r\nd"))}
-	for _, want := range []string{"a", "b", "", "\rc\r", "d"} {
-		if got, id, err := in.next(); string(got) != want || id != nil || err != nil {
-			t.Fatalf("next = %q, %s, %v; want %q", got, id, err, want)
+	var got []string
+	var end error
+	within(t, func() {
+		for range 10 {
+			line, id, err := in.next()
+			if err != nil || id != nil {
+				end = err
+				return
+			}
+			got = append(got, string(line))
 		}
+	})
+	if !slices.Equal(got, []string{"a", "b", "", "\rc\r", "d"}) || !errors.Is(end, io.EOF) {
+		t.Fatalf("read %q, then %v", got, end)
 	}
-	if got, _, err := in.next(); got != nil || !errors.Is(err, io.EOF) {
-		t.Fatalf("next = %q, %v", got, err)
+}
+
+// within runs f, which must return within 10 seconds.
+func within(t *testing.T, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("it did not return within 10 seconds")
 	}
 }

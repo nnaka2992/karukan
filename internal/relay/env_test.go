@@ -207,11 +207,22 @@ func (c *conn) session(t *testing.T, version string) *sdk.ClientSession {
 	return cs
 }
 
-// send writes line to the relay's stdin.
+// send writes line to the relay's stdin, which must read it within 10
+// seconds.
 func (c *conn) send(t *testing.T, line string) {
 	t.Helper()
-	if _, err := io.WriteString(c.stdin, line+"\n"); err != nil {
-		t.Fatal(err)
+	written := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(c.stdin, line+"\n")
+		written <- err
+	}()
+	select {
+	case err := <-written:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the relay read nothing for 10 seconds")
 	}
 }
 
