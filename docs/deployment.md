@@ -2,23 +2,7 @@
 
 ## Prepare PostgreSQL
 
-### Install pg_partman and load its worker
-
-1. Install pg_partman, at the version in the [requirements](../README.md#requirements). The role that applies the migrations creates the extension, so it is usually a superuser.
-2. Load the background worker of pg_partman for karukan's database, in `postgresql.conf`. Set `pg_partman_bgw.role` to the role that applies the migrations.
-
-```ini
-shared_preload_libraries = 'pg_partman_bgw'
-pg_partman_bgw.dbname = 'karukan'
-pg_partman_bgw.role = 'postgres'
-pg_partman_bgw.interval = 3600
-```
-
-The worker creates and drops the daily partitions of the idempotency keys. Without it, every write fails with `500` once the partitions made up to four days ahead run out. If you cannot load the worker, run this statement in karukan's database at least once a day, as the role that applies the migrations:
-
-```sql
-CALL partman.run_maintenance_proc();
-```
+karukan needs PostgreSQL 18, with no extension.
 
 ### Create the roles
 
@@ -33,7 +17,7 @@ The migrations grant `karukan_service` only `SELECT` and `INSERT`. karukan logs 
 
 ### Apply the migrations
 
-Create the database. Then apply `db/migrations` with [dbmate](https://github.com/amacneil/dbmate), at the version in `mise.toml`, on the primary, as the role in `pg_partman_bgw.role`:
+Create the database. Then apply `db/migrations` with [dbmate](https://github.com/amacneil/dbmate), at the version in `mise.toml`, on the primary, always as one role that may create tables, such as `postgres`:
 
 ```sh
 DATABASE_URL='postgres://postgres:<password>@<primary>:5432/karukan?sslmode=require' \
@@ -41,6 +25,17 @@ DATABASE_URL='postgres://postgres:<password>@<primary>:5432/karukan?sslmode=requ
 ```
 
 After a lost connection, run the command again. There are no down migrations.
+
+### Delete old idempotency keys
+
+karukan deletes no idempotency key itself. Call `delete_old_requests()` in karukan's database periodically, as `karukan` or another member of `karukan_service`. It deletes the keys stored more than a day ago, and returns how many it deleted. Hourly is enough. With [pg_cron](https://github.com/citusdata/pg_cron), in the database where pg_cron is installed:
+
+```sql
+SELECT cron.schedule_in_database('karukan-delete-old-requests', '0 * * * *',
+	'SELECT delete_old_requests()', 'karukan', 'karukan');
+```
+
+Any scheduler that can run this statement works, such as cron with psql, or a Kubernetes CronJob.
 
 ## Run karukan
 
@@ -70,17 +65,7 @@ karukan has no accounts, so any client that can connect can read and change ever
 
 ## Run on CloudNativePG
 
-The minimal operand images of [CloudNativePG](https://cloudnative-pg.io), `ghcr.io/cloudnative-pg/postgresql:<version>-minimal-trixie`, do not include pg_partman. Add it as an [image volume extension](https://github.com/cloudnative-pg/cloudnative-pg/blob/main/docs/src/imagevolume_extensions.md), which needs versions of CloudNativePG and Kubernetes that support it.
-
-The `extension` stage of `ci/postgres/Dockerfile` builds the pg_partman image:
-
-```sh
-docker build --target extension -t <registry>/pg-partman:<tag> ci/postgres
-```
-
-CI also pushes it as `ghcr.io/<owner>/pg-partman:<pg_partman version>-<hash>-<PostgreSQL major>-<Debian release>`, and writes its digest to the summary of the `extension` job. Name the image by its digest in the cluster.
-
-This `Cluster` loads the worker for the `app` database, and declares the roles of karukan:
+The minimal operand images of [CloudNativePG](https://cloudnative-pg.io), `ghcr.io/cloudnative-pg/postgresql:<version>-minimal-trixie`, are enough. This `Cluster` declares the roles of karukan:
 
 ```yaml
 apiVersion: postgresql.cnpg.io/v1
@@ -92,22 +77,8 @@ spec:
   imageName: ghcr.io/cloudnative-pg/postgresql:<version>-minimal-trixie
   # The -superuser secret, for applying the migrations as postgres.
   enableSuperuserAccess: true
-  # Only when the extension image is private.
-  imagePullSecrets:
-    - name: <pull secret>
   storage:
     size: 10Gi
-  postgresql:
-    extensions:
-      - name: pg_partman
-        image:
-          reference: ghcr.io/<owner>/pg-partman:<tag>@sha256:<digest>
-    shared_preload_libraries:
-      - pg_partman_bgw
-    parameters:
-      pg_partman_bgw.dbname: app
-      pg_partman_bgw.role: postgres
-      pg_partman_bgw.interval: "3600"
   managed:
     roles:
       - name: karukan_service

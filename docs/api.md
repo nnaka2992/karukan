@@ -18,20 +18,19 @@ Ids are UUIDv7s, in either case. A ref names a record that the request creates, 
 
 ## Idempotency keys
 
-Every `POST` needs an `Idempotency-Key` header, with a UUIDv7 that the client makes:
+Every `POST` needs an `Idempotency-Key` header, with a key that the client chooses: 1 to 255 characters from 0x20 to 0x7E, compared exactly, case included. Use a random UUID, version 4 or 7, for each new request.
 
 | Request | Response |
 | --- | --- |
-| Without the header | `KEY_MISSING` |
-| With a key that is not a UUIDv7 | `KEY_NOT_UUIDV7` |
-| With a new key whose time is more than 5 minutes from the database's clock | `KEY_OUT_OF_WINDOW` |
+| Without the header, or with an empty one | `KEY_MISSING` |
+| With a key that is too long or has another character | `KEY_INVALID` |
 | With a stored key and the same content | The stored response. Nothing more is written. |
 | With a stored key and other content | `422` with the type `/problems/idempotency-key-reused` |
 | With the key of a request in progress | The response of that request |
 
 The content is the endpoint, the path, and the body as JSON, without the order of members and whitespace. karukan stores a key only for a request that succeeds, and keeps it for at least a day.
 
-After a `503`, a timeout, or a lost connection, send the same request with the same key, within 5 minutes of making the key. If karukan wrote the first attempt, the retry gets the stored response. Otherwise, the retry runs the request. karukan never retries a request itself.
+After a `503`, a timeout, or a lost connection, send the same request with the same key. If karukan wrote the first attempt, the retry gets the stored response. Otherwise, the retry runs the request. karukan never retries a request itself.
 
 ## Errors
 

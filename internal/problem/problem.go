@@ -86,8 +86,7 @@ func Invalid(code, format string, args ...any) *Problem {
 	return &Problem{Type: "/problems/invalid-request", Title: titleInvalid, Status: 400, Code: code, Detail: fmt.Sprintf(format, args...)}
 }
 
-// Key is a 400 for the Idempotency-Key header: KEY_MISSING, KEY_NOT_UUIDV7
-// or KEY_OUT_OF_WINDOW.
+// Key is a 400 for the Idempotency-Key header: KEY_MISSING or KEY_INVALID.
 func Key(code, detail string) *Problem {
 	return &Problem{Type: "/problems/idempotency-key", Title: titleKey, Status: 400, Code: code, Detail: detail}
 }
@@ -152,8 +151,7 @@ var transient = map[string]bool{
 
 // From is the answer to err: err itself when it is a Problem, a 503 when it
 // may pass (the database could not be reached, or the transaction lost to
-// another), and else a 500. The 500s include requests' missing partition
-// (SQLSTATE 23514 on requests: the API specification's operations note).
+// another), and else a 500.
 func From(err error) *Problem {
 	if p, ok := errors.AsType[*Problem](err); ok {
 		return p

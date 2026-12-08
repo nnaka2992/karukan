@@ -3,10 +3,9 @@ package idempotency
 import (
 	"bytes"
 	"errors"
+	"strings"
 	"testing"
-	"time"
 
-	"github.com/nnaka2992/karukan/internal/id"
 	"github.com/nnaka2992/karukan/internal/problem"
 )
 
@@ -17,40 +16,37 @@ func code(err error) string {
 	return ""
 }
 
-func TestParseKey(t *testing.T) {
-	key, err := ParseKey("0193A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5B")
-	if err != nil || key.String() != "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b" {
-		t.Fatalf("ParseKey = %v, %v", key, err)
-	}
+func TestParseKeyTakesAnyPrintableASCII(t *testing.T) {
 	for header, want := range map[string]string{
-		"":                                     "KEY_MISSING",
-		"0193a1b2-c3d4-4e5f-8a9b-0c1d2e3f4a5b": "KEY_NOT_UUIDV7", // version 4
-		"0193a1b2-c3d4-7e5f-ca9b-0c1d2e3f4a5b": "KEY_NOT_UUIDV7", // variant 110
-		"not a key":                            "KEY_NOT_UUIDV7",
+		"0193A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5B": "0193A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5B", // kept as sent
+		"0193a1b2-c3d4-4e5f-8a9b-0c1d2e3f4a5b": "0193a1b2-c3d4-4e5f-8a9b-0c1d2e3f4a5b", // a UUIDv4
+		"k":                                    "k",
+		"order 42: retry ~1":                   "order 42: retry ~1",
+		" \t k1 \t ":                           "k1",
+		"!" + strings.Repeat(" ", 253) + "~":   "!" + strings.Repeat(" ", 253) + "~",
+		strings.Repeat("x", 255):               strings.Repeat("x", 255),
 	} {
-		if key, err := ParseKey(header); code(err) != want || key.Valid {
-			t.Errorf("ParseKey(%q) = %v, %v; want %s", header, key, err, want)
+		if key, err := ParseKey(header); err != nil || key != want {
+			t.Errorf("ParseKey(%q) = %q, %v; want %q", header, key, err, want)
 		}
 	}
 }
 
-func TestTheWindowIsFiveMinutesEitherWayInclusive(t *testing.T) {
-	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	for offset, want := range map[time.Duration]bool{
-		0:                                 true,
-		5 * time.Minute:                   true,
-		-5 * time.Minute:                  true,
-		5*time.Minute + time.Millisecond:  false,
-		-5*time.Minute - time.Millisecond: false,
-		time.Hour:                         false,
-		-24 * time.Hour:                   false,
+func TestParseKeyRefuses(t *testing.T) {
+	for header, want := range map[string]string{
+		"":                       "KEY_MISSING",
+		" \t ":                   "KEY_MISSING",
+		strings.Repeat("x", 256): "KEY_INVALID",
+		"a\x1fb":                 "KEY_INVALID",
+		"a\x7fb":                 "KEY_INVALID",
+		"a\x80b":                 "KEY_INVALID",
+		"a\tb":                   "KEY_INVALID",
+		"café":                   "KEY_INVALID",
+		"a\x00":                  "KEY_INVALID",
 	} {
-		if got := InWindow(id.V7(now.Add(offset)), now); got != want {
-			t.Errorf("InWindow(now%+v) = %v", offset, got)
+		if key, err := ParseKey(header); code(err) != want || key != "" {
+			t.Errorf("ParseKey(%q) = %q, %v; want %s", header, key, err, want)
 		}
-	}
-	if code(OutOfWindow()) != "KEY_OUT_OF_WINDOW" {
-		t.Fatalf("OutOfWindow = %v", OutOfWindow())
 	}
 }
 

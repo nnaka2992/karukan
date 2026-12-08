@@ -139,7 +139,7 @@ func (notRetryable) SafeToRetry() bool { return false }
 
 func TestFromMakesOtherFailuresInternal(t *testing.T) {
 	for _, err := range []error{
-		&pgconn.PgError{Code: "23514", TableName: "requests"}, // no partition for the key
+		&pgconn.PgError{Code: "42501", TableName: "requests"}, // insufficient_privilege
 		&pgconn.PgError{Code: "23503"},
 		&pgconn.PgError{Code: "22P02"},
 		&pgconn.PgError{},

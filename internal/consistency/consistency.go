@@ -1,9 +1,9 @@
 // Package consistency finds where the tools' versions disagree: mise.toml
-// (what a checkout installs), the CI workflow, the image's Dockerfile,
-// go.mod, the tests' PostgreSQL image (ci/postgres/Dockerfile) and the README
-// that names its versions and the Node.js version CI runs the example on.
-// Each tool's versions are named in more than one place, and nothing else
-// keeps them in step.
+// (what a checkout installs), the CI workflow, which also names the tests'
+// PostgreSQL image, the image's Dockerfile, go.mod, and the README that
+// names PostgreSQL's image and version and the Node.js version CI runs the
+// example on. Each tool's versions are named in more than one place, and
+// nothing else keeps them in step.
 package consistency
 
 import (
@@ -13,7 +13,7 @@ import (
 
 // Files are the texts the versions are read from.
 type Files struct {
-	Mise, Workflow, Dockerfile, GoMod, TestDB, Readme string
+	Mise, Workflow, Dockerfile, GoMod, Readme string
 }
 
 // Source is one place a tool's version is named; an empty Version means the
@@ -23,8 +23,8 @@ type Source struct {
 }
 
 // Check returns one line for each place whose version is missing or differs
-// from the first place's: mise.toml's for the tools, ci/postgres/Dockerfile's
-// for the tests' PostgreSQL.
+// from the first place's: mise.toml's for the tools, ci.yml's for
+// PostgreSQL.
 func Check(f Files) []string {
 	goSources := append([]Source{
 		{"mise.toml", MiseVersion(f.Mise, "go")},
@@ -42,42 +42,34 @@ func Check(f Files) []string {
 			{"ci.yml", WorkflowEnv(f.Workflow, tool.env)},
 		})...)
 	}
-	lines = append(lines, Disagreements("postgres", append([]Source{
-		{"ci/postgres/Dockerfile", first(postgresImage, f.TestDB)},
-	}, All("README.md", readmePostgres, f.Readme)...))...)
-	lines = append(lines, Disagreements("postgres major", []Source{
-		{"ci/postgres/Dockerfile's FROM", first(postgresMajor, f.TestDB)},
-		{"ci/postgres/Dockerfile's pg_partman package", first(partmanMajor, f.TestDB)},
-	})...)
-	lines = append(lines, Disagreements("pg_partman", append([]Source{
-		{"ci/postgres/Dockerfile", first(partmanPackage, f.TestDB)},
-	}, All("README.md", readmePartman, f.Readme)...))...)
+	// The tests and the README's quick start run one image, pinned: the
+	// whole reference must agree, its tag and digest.
+	lines = append(lines, Disagreements("postgres image", append(postgresImage.sources("ci.yml", f.Workflow),
+		postgresImage.sources("README.md", f.Readme)...))...)
+	lines = append(lines, Disagreements("postgres", append([]Source{{"ci.yml", TestDBVersion(f.Workflow)}},
+		All("README.md", readmePostgres, f.Readme)...))...)
 	// CI runs the example on the Node.js the README says it does.
 	return append(lines, Disagreements("node", append(NodeImages("ci.yml", f.Workflow),
 		All("README.md", readmeNode, f.Readme)...))...)
 }
 
-// TestDBVersions are the PostgreSQL and pg_partman versions the tests'
-// PostgreSQL image is built with (ci/postgres/Dockerfile), or "". They are
-// what the tag of FROM and the package name say: the digest next to the tag
-// is what is pulled, and only a test on the running server can tell that it
-// holds the same versions (internal/dbtest).
-func TestDBVersions(dockerfile string) (postgres, partman string) {
-	return first(postgresImage, dockerfile), first(partmanPackage, dockerfile)
+// TestDBVersion is the PostgreSQL version the tests run on: the tag of the
+// first official PostgreSQL image the CI workflow names, or "". The digest
+// next to the tag is what is pulled, and only a test on the running server
+// can tell that it holds the same version (internal/dbtest).
+func TestDBVersion(workflow string) string {
+	return first(postgresVersion, workflow)
 }
 
-// The tests' PostgreSQL: the version of the official image it is built FROM
-// (`postgres:18.7-...`) and its major, pg_partman's package
-// (`postgresql-18-partman=5.5.1-...`, on a line that is no comment) and the
-// major it is built for, and every version the README names (`PostgreSQL
-// 18.7`, `pg_partman 5.5.1`).
+// The tests' PostgreSQL: the official image (`library/postgres:<tag>`),
+// whose reference is its tag and digest (`18.7-trixie@sha256:...`), and
+// the version its tag starts with; and every version the README names
+// (`PostgreSQL 18.7`).
 var (
-	postgresImage  = regexp.MustCompile(`(?m)^FROM \S*postgres:(\d+\.\d+)(?:[-@\s]|$)`)
-	postgresMajor  = regexp.MustCompile(`(?m)^FROM \S*postgres:(\d+)\.`)
-	partmanPackage = regexp.MustCompile(`(?m)^[^#\n]*postgresql-\d+-partman=(\d+\.\d+\.\d+)-`)
-	partmanMajor   = regexp.MustCompile(`(?m)^[^#\n]*postgresql-(\d+)-partman=`)
-	readmePostgres = regexp.MustCompile(`PostgreSQL (\d+\.\d+)\b`)
-	readmePartman  = regexp.MustCompile(`pg_partman (\d+\.\d+\.\d+)\b`)
+	postgresImage = image{"postgres", regexp.MustCompile(`library/postgres:([^\s"']*)`),
+		regexp.MustCompile(`^(\d+\.\d+\S*@sha256:[0-9a-f]{64})$`)}
+	postgresVersion = regexp.MustCompile(`library/postgres:(\d+\.\d+)[-@]`)
+	readmePostgres  = regexp.MustCompile(`PostgreSQL (\d+\.\d+)\b`)
 )
 
 // readmeNode is every Node.js version the README says CI runs the example

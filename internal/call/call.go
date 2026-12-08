@@ -6,8 +6,6 @@
 //  2. its idempotency key, looked up in a statement of its own after the
 //     locks: a key stored with the same digest is answered with the stored
 //     response, one with another digest with 422 (idempotency-key-reused);
-//     a new key whose time is not within 5 minutes of the database's now()
-//     is refused (400 KEY_OUT_OF_WINDOW);
 //  3. the call's own reads, checks and writes (Call.Body), which may take
 //     a lock of its own and then have its key looked up again (Relook);
 //  4. the key, with the first response, inserted into requests: a call
@@ -37,7 +35,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nnaka2992/karukan/internal/idempotency"
 	"github.com/nnaka2992/karukan/internal/problem"
@@ -51,9 +48,9 @@ type DB interface {
 
 // Call is one write call.
 type Call struct {
-	// Key is the call's idempotency key, and Digest its request's
-	// (idempotency.Digest).
-	Key    pgtype.UUID
+	// Key is the call's idempotency key (idempotency.ParseKey), and Digest
+	// its request's (idempotency.Digest).
+	Key    string
 	Digest []byte
 	// Lock takes the call's locks, if it takes any (nil: none).
 	Lock func(ctx context.Context, tx pgx.Tx) error
@@ -185,18 +182,14 @@ func lock(ctx context.Context, tx pgx.Tx, c Call) error {
 var errNew = errors.New("no request is stored for the key")
 
 // answer looks c's key up: a key stored with c's digest is answered with
-// the stored response, one with another with 422; a new key is errNew,
-// unless its time is out of the window (400).
+// the stored response, one with another with 422; a new key is errNew.
 func answer(ctx context.Context, tx pgx.Tx, c Call) (Response, error) {
 	row, err := queries.LookupRequest(ctx, tx, c.Key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Response{}, errNew
+	}
 	if err != nil {
 		return Response{}, err
-	}
-	if row.Digest == nil {
-		if !idempotency.InWindow(c.Key, row.Now.Time) {
-			return Response{}, idempotency.OutOfWindow()
-		}
-		return Response{}, errNew
 	}
 	if !bytes.Equal(row.Digest, c.Digest) {
 		return Response{}, problem.KeyReused()

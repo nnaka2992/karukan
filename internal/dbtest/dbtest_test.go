@@ -92,14 +92,16 @@ func TestNewMakesAMigratedDatabaseThatIsDroppedAfterTheTest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var tables, partitioned int
-	err = conn.QueryRow(t.Context(), `SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('task_status', 'finished_states')`).Scan(&tables)
-	if err == nil {
-		err = conn.QueryRow(t.Context(), `SELECT count(*) FROM partman.part_config WHERE parent_table = 'public.requests' AND infinite_time_partitions`).Scan(&partitioned)
-	}
+	// The tables, requests a plain one, and no extension but PostgreSQL's own.
+	var tables int
+	var requests, extensions string
+	err = conn.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('task_status', 'finished_states')),
+		(SELECT relkind::text FROM pg_class WHERE oid = 'public.requests'::regclass),
+		(SELECT string_agg(extname, ',') FROM pg_extension)`).Scan(&tables, &requests, &extensions)
 	_ = conn.Close(t.Context())
-	if err != nil || tables != 2 || partitioned != 1 {
-		t.Fatalf("tables %d, requests' partitions %d, %v", tables, partitioned, err)
+	if err != nil || tables != 2 || requests != "r" || extensions != "plpgsql" {
+		t.Fatalf("tables %d, requests of kind %s, extensions %s, %v", tables, requests, extensions, err)
 	}
 	if databases(t, name) != 1 || len(f.cleanups) != 1 {
 		t.Fatal("the database is not there, or not cleaned up")
@@ -249,27 +251,26 @@ func TestACancelledCreateDropsTheDatabase(t *testing.T) {
 	}
 }
 
-// The tests run on the PostgreSQL and pg_partman ci/postgres/Dockerfile
-// names. Its FROM pins a digest, which is what is pulled, and
-// tools/consistency reads only the tag next to it.
-func TestTheServerIsTheDockerfiles(t *testing.T) {
-	dockerfile, err := os.ReadFile(filepath.Join(repository(t), "..", "..", "ci", "postgres", "Dockerfile"))
+// The tests run on the PostgreSQL the CI workflow names. Its image pins a
+// digest, which is what is pulled, and tools/consistency reads only the tag
+// next to it.
+func TestTheServerIsCIs(t *testing.T) {
+	workflow, err := os.ReadFile(filepath.Join(repository(t), "..", "..", ".github", "workflows", "ci.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	pg, partman := consistency.TestDBVersions(string(dockerfile))
+	pg := consistency.TestDBVersion(string(workflow))
 	conn, err := pgx.Connect(t.Context(), New(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close(context.Background()) }()
-	var server, extension string
-	if err := conn.QueryRow(t.Context(), `SELECT split_part(current_setting('server_version'), ' ', 1),
-		(SELECT extversion FROM pg_extension WHERE extname = 'pg_partman')`).Scan(&server, &extension); err != nil {
+	var server string
+	if err := conn.QueryRow(t.Context(), `SELECT split_part(current_setting('server_version'), ' ', 1)`).Scan(&server); err != nil {
 		t.Fatal(err)
 	}
-	if server != pg || extension != partman {
-		t.Fatalf("the server is PostgreSQL %s with pg_partman %s; ci/postgres/Dockerfile names %s and %s", server, extension, pg, partman)
+	if server != pg {
+		t.Fatalf("the server is PostgreSQL %s; ci.yml names %s", server, pg)
 	}
 }
 
@@ -442,19 +443,62 @@ func connect(t *testing.T, url string) *pgx.Conn {
 	return conn
 }
 
-// The service adds an idempotency key through requests, the partitioned
-// parent: the row goes to a partition pg_partman made.
+// The service adds an idempotency key, any string, which keeps the time it
+// was stored; it may not delete one itself.
 func TestTheServiceRoleAddsRequests(t *testing.T) {
 	conn := connect(t, Service(t, New(t)))
-	var partition string
-	if err := conn.QueryRow(t.Context(), `INSERT INTO requests VALUES (uuidv7(), '\x00', '{}') RETURNING tableoid::regclass::text`).Scan(&partition); err != nil {
-		t.Fatalf("insert: %v", err)
-	}
-	if !strings.HasPrefix(partition, "requests_p") {
-		t.Fatalf("the row went to %s", partition)
+	var age time.Duration
+	if err := conn.QueryRow(t.Context(), `INSERT INTO requests (key, digest, response) VALUES ('any key ~', '\x00', '{}')
+		RETURNING now() - created_at`).Scan(&age); err != nil || age != 0 {
+		t.Fatalf("insert: %v, %v", age, err)
 	}
 	if _, err := conn.Exec(t.Context(), "DELETE FROM requests"); sqlstate(err) != "42501" {
 		t.Fatalf("delete: %v, want insufficient_privilege", err)
+	}
+}
+
+// delete_old_requests deletes the keys stored more than a day before now(),
+// as the service may call it, and says how many it deleted.
+func TestDeleteOldRequestsDeletesTheKeysOlderThanADay(t *testing.T) {
+	conn := connect(t, Service(t, New(t)))
+	tx, err := conn.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	// One transaction: now() is the same in every statement.
+	if _, err := tx.Exec(t.Context(), `INSERT INTO requests (key, created_at, digest, response) VALUES
+		('now', now(), '\x00', '{}'),
+		('a day', now() - interval '1 day', '\x00', '{}'),
+		('a day and a microsecond', now() - interval '1 day 1 microsecond', '\x00', '{}'),
+		('a week', now() - interval '7 days', '\x00', '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	var deleted int64
+	var left string
+	if err := tx.QueryRow(t.Context(), "SELECT delete_old_requests()").Scan(&deleted); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(t.Context(), "SELECT string_agg(key, ',' ORDER BY key) FROM requests").Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if deleted != 2 || left != "a day,now" {
+		t.Fatalf("deleted %d, left %s", deleted, left)
+	}
+}
+
+// Only karukan_service may call delete_old_requests: not every role.
+func TestDeleteOldRequestsIsTheServices(t *testing.T) {
+	db, other := New(t), groupName(t)
+	if err := exec1(t.Context(), db, "CREATE ROLE "+other+" NOLOGIN"); err != nil {
+		t.Fatal(err)
+	}
+	conn := connect(t, db)
+	if _, err := conn.Exec(t.Context(), "SET ROLE "+other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(t.Context(), "SELECT delete_old_requests()"); sqlstate(err) != "42501" {
+		t.Fatalf("call: %v, want insufficient_privilege", err)
 	}
 }
 
@@ -470,8 +514,8 @@ func TestTheServiceRoleCannotRecordAMigration(t *testing.T) {
 	}
 }
 
-// A table the migrating role makes later in public, as a later migration or
-// pg_partman's maintenance does, gets the same grants (default privileges).
+// A table the migrating role makes later in public, as a later migration
+// does, gets the same grants (default privileges).
 func TestTheServiceRoleGetsTheTablesMadeLater(t *testing.T) {
 	db := New(t)
 	if err := exec1(t.Context(), db, "CREATE TABLE later (n int)"); err != nil {

@@ -24,7 +24,6 @@ func main() {
 		Workflow:   read(".github/workflows/ci.yml"),
 		Dockerfile: read("Dockerfile"),
 		GoMod:      read("go.mod"),
-		TestDB:     read("ci/postgres/Dockerfile"),
 		Readme:     read("README.md"),
 	})
 	for _, line := range lines {

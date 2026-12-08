@@ -1,5 +1,4 @@
-// Package id reads and makes the UUIDs that name karukan's records and
-// idempotency keys.
+// Package id reads and makes the UUIDs that name karukan's records.
 package id
 
 import (
@@ -41,7 +40,7 @@ func Time(u pgtype.UUID) time.Time {
 }
 
 // V7 makes a UUID version 7 that carries t (to the millisecond), the rest
-// random, as clients make idempotency keys.
+// random, as PostgreSQL's uuidv7() does. The tests make ids and keys with it.
 func V7(t time.Time) pgtype.UUID {
 	u := pgtype.UUID{Valid: true}
 	_, _ = rand.Read(u.Bytes[:]) // crypto/rand.Read never fails

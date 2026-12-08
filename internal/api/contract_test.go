@@ -70,7 +70,7 @@ func theContract(t tb) *contract {
 // every 22 characters of base64url, and the server only those that decode
 // to 16 bytes with no bits left over.
 var documentRefuses = map[string]bool{
-	"KEY_MISSING": true, "KEY_NOT_UUIDV7": true, "MISSING_FIELD": true, "BAD_ID": true, "BAD_REF": true,
+	"KEY_MISSING": true, "KEY_INVALID": true, "MISSING_FIELD": true, "BAD_ID": true, "BAD_REF": true,
 	"BAD_TARGET": true, "BAD_OPERATION": true, "UNKNOWN_OPERATION": true, "BAD_RELATION": true,
 	"BAD_TRANSITION": true, "BAD_CONDITION": true, "BAD_MAX_DEPTH": true, "BAD_MAX_WIP": true,
 	"NO_STATES": true, "NO_OPERATIONS": true, "NO_DOCUMENTS": true, "TOO_MANY_STATES": true,

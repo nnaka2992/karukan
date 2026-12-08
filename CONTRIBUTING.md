@@ -8,12 +8,9 @@ Issues are welcome: report a bug or propose a change in an issue. This repositor
 mise install
 ```
 
-You also need Docker. The tests need PostgreSQL with pg_partman, and a superuser in `KARUKAN_TEST_DATABASE_URL`:
+You also need Docker. The tests need the PostgreSQL of the README's quick start, with a superuser in `KARUKAN_TEST_DATABASE_URL`:
 
 ```sh
-docker build -t karukan-postgres ci/postgres
-docker run -d --name karukan-test-postgres -p 127.0.0.1:5432:5432 \
-	-e POSTGRES_PASSWORD=karukan karukan-postgres
 export KARUKAN_TEST_DATABASE_URL='postgres://postgres:karukan@127.0.0.1:5432/postgres'
 ```
 
