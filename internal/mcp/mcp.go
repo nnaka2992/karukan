@@ -15,6 +15,7 @@
 package mcp
 
 import (
+	"context"
 	"net/http"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -75,10 +76,23 @@ func mount(api http.Handler, tools, readTools []tool) http.Handler {
 }
 
 // endpoint is an MCP server of tools, whose calls go to api: stateless,
-// with the body bounded (maxBody), and refusing (403) a request that a
-// browser sends from another origin. The protocol requires a server to
-// check Origin, so that a web page cannot reach it through the browser of
-// someone who can.
+// with the body bounded (maxBody), and refusing (403) every request with an
+// Origin header.
+//
+// The protocol requires a server to check Origin, so that a web page cannot
+// reach it through the browser of someone who can. karukan's MCP clients
+// are programs, not pages, and a browser sends Origin with every POST,
+// the only method the endpoint takes: so any Origin is refused. A check of
+// Origin against Host would let in a page that DNS rebinding made
+// karukan's own origin. With that, the SDK's check of a loopback
+// listener's Host adds nothing, and it would refuse a proxy on the same
+// host that forwards with the original Host.
+//
+// A call ends when its HTTP request does: the client went away, so its
+// API requests stop. The SDK ends it only on the protocol of 2026-07-28
+// (PropagateRequestCancellation); for the clients before, the request's
+// context goes to the tool as a value (requestKey), and add ends the call
+// with it.
 func endpoint(api http.Handler, tools []tool) http.Handler {
 	server := sdk.NewServer(&sdk.Implementation{Name: "karukan", Title: "karukan", Version: serverVersion}, &sdk.ServerOptions{
 		Instructions: instructions,
@@ -92,9 +106,31 @@ func endpoint(api http.Handler, tools []tool) http.Handler {
 	for _, add := range tools {
 		add(server, c)
 	}
-	streamable := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server },
-		&sdk.StreamableHTTPOptions{Stateless: true, MaxRequestBodyBytes: maxBody})
-	return http.NewCrossOriginProtection().Handler(streamable)
+	streamable := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{
+		Stateless: true, MaxRequestBodyBytes: maxBody, PropagateRequestCancellation: true, DisableLocalhostProtection: true,
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, sent := r.Header["Origin"]; sent {
+			http.Error(w, "Forbidden: a request with an Origin header comes from a web page", http.StatusForbidden)
+			return
+		}
+		streamable.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestKey{}, r.Context())))
+	})
+}
+
+// requestKey is the key of the context of the HTTP request that carries a
+// call, a value of the call's context: the SDK hands a call the values of
+// its request's context, but not, before 2026-07-28, its end
+// (TestACallEndsWithItsRequest).
+type requestKey struct{}
+
+// whileRequested is ctx, ended also when the HTTP request that carries the
+// call ends; stop releases it.
+func whileRequested(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	// endpoint puts it there for every call.
+	stop := context.AfterFunc(ctx.Value(requestKey{}).(context.Context), cancel)
+	return ctx, func() { stop(); cancel() }
 }
 
 // serverVersion is the version the server tells its clients: the API's,

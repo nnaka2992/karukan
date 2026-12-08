@@ -83,6 +83,8 @@ func add[In, Out any](t sdk.Tool, call func(caller, context.Context, In) (Out, e
 		schema, _ := in.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true}) // inferred from a struct, without $ref: never fails
 		t.InputSchema, t.OutputSchema = in, schemaOf[Out]()
 		server.AddTool(&t, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			ctx, stop := whileRequested(ctx)
+			defer stop()
 			args, err := arguments[In](req.Params.Arguments, schema)
 			var out Out
 			if err == nil {

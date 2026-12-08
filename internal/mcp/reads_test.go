@@ -38,14 +38,14 @@ func TestGetWorkflow(t *testing.T) {
 			!slices.Equal(v.Transitions, sortedPairs([2]state{todo2, doing}, [2]state{doing, blocked}, [2]state{blocked, doing}, [2]state{doing, done})) ||
 			!slices.Equal(v.Conditions, []condition{{done, "child"}}) || !slices.Equal(v.BlockedStates, []state{blocked}) ||
 			!slices.Equal(v.FinishedStates, []state{done}) || !slices.Equal(v.WIPStates, sortedStates(doing, blocked)) ||
-			v.MaxDepth == nil || *v.MaxDepth != 3 || v.SiblingOnlyDependencies || len(v.Documents) != 0 {
+			v.MaxDepth == nil || *v.MaxDepth != 3 || !v.SiblingOnlyDependencies || !slices.Equal(v.Documents, []string{o.dv}) {
 			t.Fatalf("%v: %+v", a, v)
 		}
 	}
 	v := call[workflow](t, cs, "get_workflow", args{"workflow_id": o.w, "version_id": o.v1}).Version
 	if v.ID != o.v1 || v.InitialState != todo1 || !slices.Equal(v.States, sortedStates(todo1, doing, done)) ||
 		!slices.Equal(v.Transitions, sortedPairs([2]state{todo1, doing}, [2]state{doing, done})) || len(v.Conditions) != 0 ||
-		len(v.BlockedStates) != 0 || !slices.Equal(v.WIPStates, []state{doing}) || v.MaxDepth != nil {
+		len(v.BlockedStates) != 0 || !slices.Equal(v.WIPStates, []state{doing}) || v.MaxDepth != nil || v.SiblingOnlyDependencies || len(v.Documents) != 0 {
 		t.Fatalf("v1: %+v", v)
 	}
 	// A workflow without a version has none to give.
@@ -311,13 +311,14 @@ func TestListTaskRecordsOfEachKind(t *testing.T) {
 	cs := e.session(t, "/mcp", nil)
 	waits := recordsOf(t, cs, args{"project_id": o.p, "task_id": o.b, "kind": "waits"}, "waits").Waits
 	if len(waits) != 2 || waits[0].ID != o.w0 || !waits[0].Closed || waits[0].WaitClose == nil || !slices.Equal(waits[0].Documents, []string{o.wd}) ||
+		!slices.Equal(waits[0].WaitCloseDocuments, []string{o.wcd}) || len(waits[1].WaitCloseDocuments) != 0 ||
 		waits[1].ID != o.w1 || waits[1].Closed || waits[1].WaitClose != nil {
 		t.Fatalf("b's waits: %+v", waits)
 	}
 	changes := recordsOf(t, cs, args{"project_id": o.p, "task_id": o.d, "kind": "dependency_changes"}, "dependency_changes").DependencyChanges
-	if !slices.EqualFunc(changes, []dependencyChange{{o.dChanges[0], o.a, "add", nil}, {o.dChanges[1], o.a, "remove", nil}, {o.dChanges[2], o.a, "add", nil}},
+	if !slices.EqualFunc(changes, []dependencyChange{{o.dChanges[0], o.a, "add", []string{}}, {o.dChanges[1], o.a, "remove", []string{}}, {o.dChanges[2], o.a, "add", []string{o.dcd}}},
 		func(x, y dependencyChange) bool {
-			return x.ID == y.ID && x.DependsOn == y.DependsOn && x.Change == y.Change && len(x.Documents) == 0
+			return x.ID == y.ID && x.DependsOn == y.DependsOn && x.Change == y.Change && slices.Equal(x.Documents, y.Documents)
 		}) {
 		t.Fatalf("d's dependency changes: %+v", changes)
 	}

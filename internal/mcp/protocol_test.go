@@ -127,6 +127,9 @@ func (e *env) exchange(t *testing.T, path string, body []byte, header map[string
 	for k, v := range header {
 		r.Header.Set(k, v)
 	}
+	if host := r.Header.Get("Host"); host != "" {
+		r.Host = host
+	}
 	res, err := http.DefaultClient.Do(r)
 	if err != nil {
 		t.Fatal(err)
@@ -141,9 +144,12 @@ func (e *env) exchange(t *testing.T, path string, body []byte, header map[string
 
 const toolsList = `{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}`
 
-// A request a browser sends from another origin is refused, on each
-// endpoint; one from the same origin, or from no browser, is answered.
-func TestACrossOriginRequestIsRefused(t *testing.T) {
+// A request with an Origin header, which a browser sends, is refused on
+// each endpoint, whatever its origin: another, the server's own, or a name
+// that DNS rebinding points at the server, as Host and Origin both. A
+// request without one is answered, and so is one with any Host: a proxy
+// on the same host may forward to the loopback listener with its own.
+func TestARequestWithAnOriginIsRefused(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	for _, path := range []string{fullPath, readOnlyPath} {
@@ -152,9 +158,12 @@ func TestACrossOriginRequestIsRefused(t *testing.T) {
 			want   int
 		}{
 			{map[string]string{"Origin": "https://evil.example"}, http.StatusForbidden},
-			{map[string]string{"Sec-Fetch-Site": "cross-site"}, http.StatusForbidden},
-			{map[string]string{"Origin": e.url}, http.StatusOK},
+			{map[string]string{"Origin": e.url}, http.StatusForbidden},
+			{map[string]string{"Origin": "http://evil.example:8080", "Host": "evil.example:8080"}, http.StatusForbidden},
+			{map[string]string{"Origin": "null"}, http.StatusForbidden},
+			{map[string]string{"Origin": ""}, http.StatusForbidden},
 			{nil, http.StatusOK},
+			{map[string]string{"Host": "karukan.example"}, http.StatusOK},
 		} {
 			if got := e.post(t, path, []byte(toolsList), c.header); got != c.want {
 				t.Fatalf("%s %v: %d, want %d", path, c.header, got, c.want)
