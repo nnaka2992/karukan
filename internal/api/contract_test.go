@@ -169,10 +169,7 @@ func TestTheContractHasTheServersRoutes(t *testing.T) {
 			documented = append(documented, method+" "+path)
 		}
 	}
-	var served []string
-	for _, r := range (&Server{}).routes() {
-		served = append(served, r.pattern)
-	}
+	served := (&Server{}).Patterns()
 	slices.Sort(documented)
 	slices.Sort(served)
 	if !slices.Equal(documented, served) {
