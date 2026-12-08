@@ -1,8 +1,8 @@
 package relay
 
 import (
-	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -16,113 +16,133 @@ import (
 // marketplace (.claude-plugin/marketplace.json), and the plugin's directory
 // holds its manifest (.claude-plugin/plugin.json) and its MCP server
 // (.mcp.json). Claude Code itself is not in CI, so these tests check the
-// files as its docs describe them.
+// files as Claude Code 2.1.333 reads them (its docs, and the manifest
+// schema in its binary).
+//
+// Keys are compared exactly: encoding/json would match a struct's field in
+// any case, and Claude Code does not, so the files are read as objects of
+// raw members (members), never into structs.
 
 // root is the repository's root, from this package's directory.
 var root = filepath.Join("..", "..")
 
-// marketplace is .claude-plugin/marketplace.json: name, owner.name and
-// plugins are required, and each plugin's name and source.
-type marketplace struct {
-	Name  string `json:"name"`
-	Owner struct {
-		Name string `json:"name"`
-	} `json:"owner"`
-	Plugins []struct {
-		Name   string `json:"name"`
-		Source string `json:"source"`
-	} `json:"plugins"`
+// pluginOptions are the plugin's userConfig options: each one's type,
+// whether it is required, a value for it, and the field of Config that the
+// variable it is passed in sets.
+var pluginOptions = map[string]struct {
+	kind     string
+	required bool
+	value    string
+	field    func(Config) string
+}{
+	"url":       {"string", true, "https://karukan.example/mcp", func(c Config) string { return c.URL }},
+	"cert_file": {"file", false, "/client.crt", func(c Config) string { return c.CertFile }},
+	"key_file":  {"file", false, "/client.key", func(c Config) string { return c.KeyFile }},
+	"ca_file":   {"file", false, "/server-ca.crt", func(c Config) string { return c.CAFile }},
 }
 
-// manifest is a plugin's .claude-plugin/plugin.json: name is required.
-type manifest struct {
-	Name        string                     `json:"name"`
-	Description string                     `json:"description"`
-	UserConfig  map[string]json.RawMessage `json:"userConfig"`
-}
+// optionKey is a userConfig option's key, as the manifest schema takes it.
+var optionKey = regexp.MustCompile(`^[A-Za-z_]\w*$`)
 
-// option is a userConfig option: every key Claude Code takes, which fails
-// to load a plugin whose option has another; type, title and description
-// are required.
-type option struct {
-	Type        string `json:"type"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Required    bool   `json:"required"`
-	Default     any    `json:"default"`
-	Options     any    `json:"options"`
-	Multiple    bool   `json:"multiple"`
-	Sensitive   bool   `json:"sensitive"`
-	Min         any    `json:"min"`
-	Max         any    `json:"max"`
-}
+// optionFields are the members a userConfig option may have: Claude Code
+// fails to load a plugin whose option has another.
+var optionFields = []string{"type", "title", "description", "required", "default", "options", "multiple", "sensitive", "min", "max"}
 
-// servers is a plugin's .mcp.json.
-type servers struct {
-	MCPServers map[string]struct {
-		Command string            `json:"command"`
-		Args    []string          `json:"args"`
-		Env     map[string]string `json:"env"`
-	} `json:"mcpServers"`
-}
-
-// optionRef is a reference to a userConfig option's value, as Claude Code
-// substitutes it.
+// optionRef is a reference to an option's value, as Claude Code substitutes
+// it.
 var optionRef = regexp.MustCompile(`\$\{user_config\.([^}]+)\}`)
 
-// decode reads the JSON file at path into v.
-func decode(t *testing.T, path string, v any) {
+// file is the contents of the file at parts, under root.
+func file(t *testing.T, parts ...string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(filepath.Join(append([]string{root}, parts...)...))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(data, v); err != nil {
-		t.Fatalf("%s: %v", path, err)
+	return data
+}
+
+// members is the JSON object raw's members, by their exact keys. It fails
+// the test unless every key of required is there.
+func members(t *testing.T, where string, raw []byte, required ...string) map[string]json.RawMessage {
+	t.Helper()
+	m := value[map[string]json.RawMessage](t, where, raw)
+	for _, key := range required {
+		if _, ok := m[key]; !ok {
+			t.Fatalf("%s has no %q (keys are compared exactly): %s", where, key, raw)
+		}
 	}
+	return m
+}
+
+// value is raw decoded as a T, which is no struct.
+func value[T any](t *testing.T, where string, raw []byte) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatalf("%s: %v", where, err)
+	}
+	return v
 }
 
 // The marketplace lists the plugin by a path in the repository, and the
 // plugin's manifest has its name.
 func TestThePluginIsInTheMarketplace(t *testing.T) {
-	var m marketplace
-	decode(t, filepath.Join(root, ".claude-plugin", "marketplace.json"), &m)
-	if m.Name == "" || m.Owner.Name == "" || len(m.Plugins) == 0 {
-		t.Fatalf("the marketplace needs name, owner.name and plugins: %+v", m)
+	m := members(t, "marketplace.json", file(t, ".claude-plugin", "marketplace.json"), "name", "owner", "plugins")
+	owner := members(t, "marketplace.json's owner", m["owner"], "name")
+	plugins := value[[]json.RawMessage](t, "marketplace.json's plugins", m["plugins"])
+	if value[string](t, "name", m["name"]) == "" || value[string](t, "owner.name", owner["name"]) == "" || len(plugins) == 0 {
+		t.Fatalf("the marketplace needs a name, an owner's name and plugins")
 	}
-	for _, p := range m.Plugins {
-		dir, ok := strings.CutPrefix(p.Source, "./")
-		if p.Name == "" || !ok || slices.Contains(strings.Split(dir, "/"), "..") {
-			t.Fatalf("a plugin needs a name, and a source in the repository that starts with ./: %+v", p)
+	for i, raw := range plugins {
+		p := members(t, fmt.Sprintf("plugins[%d]", i), raw, "name", "source")
+		name, source := value[string](t, "name", p["name"]), value[string](t, "source", p["source"])
+		dir, ok := strings.CutPrefix(source, "./")
+		if name == "" || !ok || slices.Contains(strings.Split(dir, "/"), "..") {
+			t.Fatalf("a plugin needs a name, and a source in the repository that starts with ./: %s", raw)
 		}
-		var plugin manifest
-		decode(t, filepath.Join(root, dir, ".claude-plugin", "plugin.json"), &plugin)
-		if plugin.Name != p.Name || plugin.Description == "" {
-			t.Errorf("%s's manifest has the name %q and the description %q; want %q and one", dir, plugin.Name, plugin.Description, p.Name)
+		plugin := members(t, dir+"'s plugin.json", file(t, dir, ".claude-plugin", "plugin.json"), "name", "description")
+		if value[string](t, "name", plugin["name"]) != name || value[string](t, "description", plugin["description"]) == "" {
+			t.Errorf("%s's manifest needs the name %q and a description", dir, name)
 		}
 	}
 }
 
-// pluginOptions is the plugin's userConfig options, by key.
-func pluginOptions(t *testing.T) map[string]option {
-	t.Helper()
-	var plugin manifest
-	decode(t, filepath.Join(root, "claude-plugin", ".claude-plugin", "plugin.json"), &plugin)
-	options := map[string]option{}
-	for key, raw := range plugin.UserConfig {
-		var o option
-		d := json.NewDecoder(bytes.NewReader(raw))
-		d.DisallowUnknownFields()
-		if err := d.Decode(&o); err != nil {
-			t.Fatalf("userConfig.%s: %v", key, err)
-		}
-		types := []string{"string", "number", "boolean", "directory", "file"}
-		if !slices.Contains(types, o.Type) || o.Title == "" || o.Description == "" {
-			t.Errorf("userConfig.%s needs a type of %v, a title and a description: %+v", key, types, o)
-		}
-		options[key] = o
+// The plugin asks for the URL, which it needs, and for the TLS files,
+// which it does not.
+func TestThePluginsOptions(t *testing.T) {
+	plugin := members(t, "plugin.json", file(t, "claude-plugin", ".claude-plugin", "plugin.json"), "userConfig")
+	options := members(t, "userConfig", plugin["userConfig"])
+	if got, want := slices.Sorted(maps.Keys(options)), slices.Sorted(maps.Keys(pluginOptions)); !slices.Equal(got, want) {
+		t.Errorf("the plugin's options are %v; want %v", got, want)
 	}
-	return options
+	for key, raw := range options {
+		checkOption(t, key, raw)
+	}
+}
+
+// checkOption checks the option key, raw: a key Claude Code takes, the
+// members it takes, and its type and whether it is required as
+// pluginOptions says.
+func checkOption(t *testing.T, key string, raw []byte) {
+	t.Helper()
+	where := "userConfig." + key
+	o := members(t, where, raw, "type", "title", "description")
+	for field := range o {
+		if !slices.Contains(optionFields, field) {
+			t.Errorf("%s has %q; an option takes only %v", where, field, optionFields)
+		}
+	}
+	required := false
+	if r, ok := o["required"]; ok {
+		required = value[bool](t, where+".required", r)
+	}
+	want := pluginOptions[key]
+	if !optionKey.MatchString(key) || value[string](t, where, o["type"]) != want.kind || required != want.required ||
+		value[string](t, where, o["title"]) == "" || value[string](t, where, o["description"]) == "" {
+		t.Errorf("%s needs a key that matches %s, the type %q, required %v, a title and a description: %s",
+			where, optionKey, want.kind, want.required, raw)
+	}
 }
 
 // relayVariables is every variable Load reads, as it reads them when each
@@ -140,27 +160,62 @@ func relayVariables(t *testing.T) []string {
 	return read
 }
 
-// The plugin's MCP server is karukan mcp. It passes every variable that
-// Load reads and no other, each from an option of the plugin, and every
-// option goes to one.
-func TestThePluginRunsTheRelay(t *testing.T) {
-	options := pluginOptions(t)
-	var s servers
-	decode(t, filepath.Join(root, "claude-plugin", ".mcp.json"), &s)
-	server, ok := s.MCPServers["karukan"]
-	if len(s.MCPServers) != 1 || !ok || server.Command != "karukan" || !slices.Equal(server.Args, []string{"mcp"}) {
-		t.Fatalf("the plugin's one server, karukan, runs karukan mcp: %+v", s)
+// expand is the plugin's env, vars, with each option's reference replaced
+// by its value in values. A reference to an option that the plugin does
+// not have fails the test.
+func expand(t *testing.T, vars map[string]string, values map[string]string) map[string]string {
+	t.Helper()
+	expanded := map[string]string{}
+	for name, v := range vars {
+		expanded[name] = optionRef.ReplaceAllStringFunc(v, func(ref string) string {
+			key := optionRef.FindStringSubmatch(ref)[1]
+			if _, ok := pluginOptions[key]; !ok {
+				t.Errorf("%s reads %s, which is not an option of the plugin", name, ref)
+			}
+			return values[key]
+		})
 	}
-	if got, want := slices.Sorted(maps.Keys(server.Env)), relayVariables(t); !slices.Equal(got, want) {
+	return expanded
+}
+
+// The plugin's MCP server is karukan mcp. It passes every variable that
+// Load reads and no other, and each option sets its field of Config. An
+// optional option left unset expands to "" (measured on Claude Code
+// 2.1.333), which Load takes as unset.
+func TestThePluginRunsTheRelay(t *testing.T) {
+	s := members(t, ".mcp.json", file(t, "claude-plugin", ".mcp.json"), "mcpServers")
+	servers := members(t, "mcpServers", s["mcpServers"], "karukan")
+	server := members(t, "mcpServers.karukan", servers["karukan"], "command", "args", "env")
+	command, args := value[string](t, "command", server["command"]), value[[]string](t, "args", server["args"])
+	if len(servers) != 1 || command != "karukan" || !slices.Equal(args, []string{"mcp"}) {
+		t.Fatalf("the plugin's one server, karukan, runs karukan mcp: %s", s["mcpServers"])
+	}
+	vars := value[map[string]string](t, "env", server["env"])
+	if got, want := slices.Sorted(maps.Keys(vars)), relayVariables(t); !slices.Equal(got, want) {
 		t.Errorf("the plugin sets %v; want the variables karukan mcp reads, %v", got, want)
 	}
-	used := map[string]bool{}
-	for _, value := range server.Env {
-		for _, ref := range optionRef.FindAllStringSubmatch(value, -1) {
-			used[ref[1]] = true
+	checkFields(t, vars)
+}
+
+// checkFields checks that each option, through vars, the plugin's env,
+// sets its field of Config, and that Load takes vars with only the required
+// options set.
+func checkFields(t *testing.T, vars map[string]string) {
+	t.Helper()
+	all, needed := map[string]string{}, map[string]string{}
+	for key, o := range pluginOptions {
+		all[key] = o.value
+		if o.required {
+			needed[key] = o.value
 		}
 	}
-	if got, want := slices.Sorted(maps.Keys(used)), slices.Sorted(maps.Keys(options)); !slices.Equal(got, want) {
-		t.Errorf("the server's env reads the options %v; want the ones the manifest declares, %v", got, want)
+	cfg, err := Load(env(expand(t, vars, all)))
+	for key, o := range pluginOptions {
+		if got := o.field(cfg); err != nil || got != o.value {
+			t.Errorf("the option %s sets %q (%v); want %q", key, got, err, o.value)
+		}
+	}
+	if cfg, err := Load(env(expand(t, vars, needed))); err != nil || cfg != (Config{URL: pluginOptions["url"].value}) {
+		t.Errorf("with only the required options set, Load gives %+v, %v", cfg, err)
 	}
 }

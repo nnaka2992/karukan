@@ -11,17 +11,17 @@
     "cert_file": {
       "type": "file",
       "title": "Client certificate",
-      "description": "For mutual TLS: the client certificate, in PEM. Set it with the key, or leave both empty."
+      "description": "For mutual TLS: the absolute path of the client certificate, in PEM. Set it with the key, or leave both empty."
     },
     "key_file": {
       "type": "file",
       "title": "Client key",
-      "description": "For mutual TLS: the client certificate's private key, in PEM."
+      "description": "For mutual TLS: the absolute path of the client certificate's private key, in PEM."
     },
     "ca_file": {
       "type": "file",
       "title": "Server CA",
-      "description": "The CA certificates that signed karukan's certificate, in PEM. Leave it empty for the system's."
+      "description": "The absolute path of the CA certificates that signed karukan's certificate, in PEM. Leave it empty for the system's."
     }
   }
 }

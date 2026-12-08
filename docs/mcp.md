@@ -38,7 +38,7 @@ claude plugin marketplace add nnaka2992/karukan
 claude plugin install karukan@karukan --config url=https://karukan.example.com:8443/mcp
 ```
 
-Set the files with more `--config` options: `cert_file`, `key_file` and `ca_file`. In Claude Code, `/plugin marketplace add nnaka2992/karukan` and `/plugin install karukan@karukan` do the same and ask for the options, and `/plugin configure karukan@karukan` changes them.
+Set the files, as absolute paths, with more `--config` options: `cert_file`, `key_file` and `ca_file`. In Claude Code, `/plugin marketplace add nnaka2992/karukan` and `/plugin install karukan@karukan` do the same and ask for the options, and `/plugin configure karukan@karukan` changes them.
 
 ## Other clients
 
