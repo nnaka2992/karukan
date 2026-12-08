@@ -14,11 +14,11 @@ Pick one of three ways. In the first two, `claude mcp add` adds karukan to the c
 claude mcp add --transport http karukan https://karukan.example.com:8443/mcp
 ```
 
-When a private CA signed karukan's certificate, start Claude Code with `NODE_EXTRA_CA_CERTS=/path/to/server-ca.crt` in its environment. Claude Code sends no client certificate to the endpoint, so for [mutual TLS](deployment.md#restrict-who-can-connect) use the relay.
+When a private CA signed karukan's certificate, start Claude Code with `NODE_EXTRA_CA_CERTS=/path/to/server-ca.crt` in its environment. To connect with a client certificate, for [mutual TLS](deployment.md#restrict-who-can-connect), use the relay.
 
 ### Through the relay
 
-`karukan mcp` is an MCP server on stdio that sends each message to the endpoint, with a client certificate when you give it one, and each answer back. It reads the certificate files again when they change, so a renewed certificate needs no restart. Install it with Go, at the version in `go.mod` or later, and add it:
+`karukan mcp` is an MCP server on stdio that sends each message to the endpoint, with a client certificate when you give it one, and each answer back. It reads the client certificate and key again when they change, so a renewed certificate needs no restart. Install it with Go, at the version in `go.mod` or later, and add it:
 
 ```sh
 go install github.com/nnaka2992/karukan@latest
