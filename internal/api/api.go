@@ -74,6 +74,13 @@ func (s *Server) routes() []route {
 	}...)
 }
 
+// Patterns are the patterns of the API's routes ("METHOD /path"), in the
+// order of routes: what Handler serves. internal/mcp's tests check that its
+// tools reach them.
+func (s *Server) Patterns() []string {
+	return readMap(s.routes(), func(r route) string { return r.pattern })
+}
+
 // Handler routes the API's requests. A path no route has is a 404
 // (ROUTE_NOT_FOUND), and a method its routes do not take a 405
 // (METHOD_NOT_ALLOWED, with Allow), as problems too.

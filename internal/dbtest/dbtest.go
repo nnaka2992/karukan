@@ -44,11 +44,11 @@ const TestConnections = 17
 // -parallel). The tests of every package share one server, and go test runs
 // the packages at once, by default as many tests of each as the machine has
 // CPUs, so the connections grew with the CPUs until the server refused them.
-// Bounded, the packages that use the server hold at most 75 at once by their
+// Bounded, the packages that use the server hold at most 83 at once by their
 // pools' sizes (internal/changes 2 x 17, internal/api 2 x 8, internal/call
-// 2 x 6, internal/store 2 x 2, and internal/dbtest's 9, whose tests run one
-// at a time), within PostgreSQL's default of 100. Measured, a whole run of
-// the tests peaks at about 30.
+// 2 x 6, internal/mcp 2 x 4, internal/store 2 x 2, and internal/dbtest's 9,
+// whose tests run one at a time), within PostgreSQL's default of 100.
+// Measured, a whole run of the tests peaks at about 30.
 const Parallel = 2
 
 // limited says whether LimitParallel ran in this test binary; New fails a

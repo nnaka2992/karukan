@@ -1,6 +1,7 @@
 // Command karukan is a kanban engine: a state machine that enforces the
 // workflows its users define, served over HTTP or HTTPS (internal/api,
-// internal/certs) from PostgreSQL.
+// internal/certs) from PostgreSQL, with tools for AI agents beside the API
+// (internal/mcp).
 package main
 
 import (
@@ -19,6 +20,7 @@ import (
 	"github.com/nnaka2992/karukan/internal/api"
 	"github.com/nnaka2992/karukan/internal/certs"
 	"github.com/nnaka2992/karukan/internal/config"
+	"github.com/nnaka2992/karukan/internal/mcp"
 )
 
 // shutdownTimeout is how long requests under way may take once SIGTERM came.
@@ -47,9 +49,10 @@ func run(log *slog.Logger) error {
 	defer stop()
 	server := &http.Server{
 		Addr:              ":" + strconv.Itoa(cfg.Port),
-		Handler:           api.New(pool, log, cfg.MaxOperations).Handler(),
+		Handler:           mcp.Mount(api.New(pool, log, cfg.MaxOperations).Handler()),
 		ReadHeaderTimeout: 10 * time.Second,
-		// The whole request, its body (at most api.MaxBody) included.
+		// The whole request, its body (at most api.MaxBody, a little more
+		// for an MCP request) included.
 		ReadTimeout: time.Minute,
 		// The answer, the call's transaction included.
 		WriteTimeout: time.Minute,
