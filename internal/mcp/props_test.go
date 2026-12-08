@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"net/url"
 	"slices"
 	"strconv"
@@ -191,4 +192,51 @@ func TestAPagesQuery(t *testing.T) {
 			t.Fatalf("pageQuery(%v, %q) = %v", size, token, got)
 		}
 	})
+}
+
+// drawViolation draws the violation of operation op as the API may write
+// it, with space around its tokens, and as compact JSON.
+func drawViolation(t *rapid.T, op int) (json.RawMessage, string) {
+	rule := rapid.SampledFrom([]string{"W2", "CYCLE", "WIP_PROJECT", "R3"}).Draw(t, "rule")
+	task := string(mustMarshal(rapid.StringMatching(`[ -~]{0,8}`).Draw(t, "task")))
+	space := rapid.SampledFrom([]string{"", " ", "\n", "\t "}).Draw(t, "space")
+	raw := "{" + space + `"rule"` + space + ":" + space + `"` + rule + `",` + space + `"op":` + strconv.Itoa(op) + `,"task"` + space + ":" + task + space + "}"
+	return json.RawMessage(raw), `{"rule":"` + rule + `","op":` + strconv.Itoa(op) + `,"task":` + task + "}"
+}
+
+func checkViolationsText(t *rapid.T) {
+	detail := rapid.StringMatching(`[ -~]{0,40}`).Draw(t, "detail")
+	n := rapid.OneOf(rapid.IntRange(1, 45), rapid.IntRange(maxViolations-1, maxViolations+2)).Draw(t, "n")
+	violations := make([]json.RawMessage, n)
+	want := []string{detail}
+	for i := range violations {
+		var line string
+		violations[i], line = drawViolation(t, i)
+		want = append(want, line)
+	}
+	if rest := n - maxViolations; rest > 0 {
+		want = append(want[:maxViolations+1], "... and "+strconv.Itoa(rest)+" more "+map[bool]string{true: "violation", false: "violations"}[rest == 1])
+	}
+	got := violationsText(detail, violations)
+	if !slices.Equal(strings.Split(got, "\n"), want) {
+		t.Fatalf("%d violations: %q, want %q", n, got, want)
+	}
+	// A problem with violations has that text.
+	if p := (&problemError{Title: "T", Detail: detail, Violations: violations}); p.Error() != got {
+		t.Fatalf("%q", p.Error())
+	}
+}
+
+// A rule violation's text is its detail, then each violation as compact
+// JSON, one a line, to maxViolations of them; past it, a last line says how
+// many more there are.
+func TestTheTextOfViolations(t *testing.T) {
+	t.Parallel()
+	rapid.Check(t, checkViolationsText)
+	for n, last := range map[int]string{20: `{"rule":"W2","op":19}`, 21: "... and 1 more violation", 22: "... and 2 more violations"} {
+		violations := slices.Repeat([]json.RawMessage{json.RawMessage(`{"rule": "W2", "op": 19}`)}, n)
+		if lines := strings.Split(violationsText("d", violations), "\n"); len(lines) != min(n, 21)+1 || lines[len(lines)-1] != last {
+			t.Fatalf("%d: %q", n, lines)
+		}
+	}
 }

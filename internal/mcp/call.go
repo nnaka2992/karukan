@@ -25,17 +25,41 @@ func (c caller) get(ctx context.Context, path string, query url.Values, out any)
 		target += "?" + query.Encode()
 	}
 	r, _ := http.NewRequestWithContext(ctx, http.MethodGet, target, nil) // escaped segments and an encoded query: never fails
+	answer, err := c.send(r)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(answer, out)
+}
+
+// post sends the API body, a JSON object, to path, with key as its
+// Idempotency-Key, and returns the answer of its success (2xx) as the API
+// wrote it.
+func (c caller) post(ctx context.Context, path, key string, body []byte) (json.RawMessage, error) {
+	r, _ := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body)) // an escaped path: never fails
+	r.Header.Set("Idempotency-Key", key)
+	r.Header.Set("Content-Type", "application/json")
+	answer, err := c.send(r)
+	if err == nil && !json.Valid(answer) {
+		err = fmt.Errorf("karukan answered POST %s with %q, which is not JSON", path, answer)
+	}
+	return answer, err
+}
+
+// send sends the API r and returns the body of its success (2xx). A problem
+// is an error (problemError), and so is any other answer.
+func (c caller) send(r *http.Request) ([]byte, error) {
 	w := &recorder{header: http.Header{}, status: http.StatusOK}
 	c.api.ServeHTTP(w, r)
 	if w.header.Get("Content-Type") == "application/problem+json" {
 		var p problemError
 		_ = json.Unmarshal(w.body.Bytes(), &p) // the API's own problem: never fails
-		return &p
+		return nil, &p
 	}
-	if w.status != http.StatusOK {
-		return fmt.Errorf("karukan answered GET %s with %d %s", target, w.status, http.StatusText(w.status))
+	if w.status/100 != 2 {
+		return nil, fmt.Errorf("karukan answered %s %s with %d %s", r.Method, r.URL.RequestURI(), w.status, http.StatusText(w.status))
 	}
-	return json.Unmarshal(w.body.Bytes(), out)
+	return w.body.Bytes(), nil
 }
 
 // recorder is what the API answers a call: its status (200 until the
@@ -52,15 +76,53 @@ func (r *recorder) Write(b []byte) (int, error) { return r.body.Write(b) }
 
 // problemError is a problem the API answered: the tool's error. Its text
 // is the problem's code and detail, or its title and detail for a problem
-// without a code (a 500 or a 503): both are ASCII English.
+// without a code (a 500, a 503, a reused key): all are ASCII English. A
+// rule violation's text is its detail and its violations
+// (violationsText).
 type problemError struct {
-	Title  string `json:"title"`
-	Detail string `json:"detail"`
-	Code   string `json:"code"`
+	Title      string            `json:"title"`
+	Detail     string            `json:"detail"`
+	Code       string            `json:"code"`
+	Violations []json.RawMessage `json:"violations"`
 }
 
 func (p *problemError) Error() string {
+	if len(p.Violations) > 0 {
+		return violationsText(p.Detail, p.Violations)
+	}
 	return problemText(p.Code, p.Title, p.Detail)
+}
+
+// maxViolations is the most violations an error lists, one a line: a
+// client may cut the middle out of a long error (Claude Code keeps the
+// first and the last 5,000 characters of one over about 11,000), and a
+// violation takes up to about 200.
+const maxViolations = 20
+
+// violationsText is the text of a rule violation: its detail, then each
+// violation as compact JSON, with its rule and the index of its operation,
+// one a line; past maxViolations, how many more there are.
+func violationsText(detail string, violations []json.RawMessage) string {
+	var b bytes.Buffer
+	b.WriteString(detail)
+	for i, v := range violations {
+		if i == maxViolations {
+			rest := len(violations) - i
+			fmt.Fprintf(&b, "\n... and %d more %s", rest, plural(rest, "violation"))
+			break
+		}
+		b.WriteByte('\n')
+		_ = json.Compact(&b, v) // a value of the API's JSON: never fails
+	}
+	return b.String()
+}
+
+// plural is noun, for n of it.
+func plural(n int, noun string) string {
+	if n == 1 {
+		return noun
+	}
+	return noun + "s"
 }
 
 // problemText is the text of a problem: "CODE: detail", or "Title: detail"

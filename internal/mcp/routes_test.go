@@ -1,27 +1,21 @@
 package mcp
 
 import (
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// mustReach says whether the tools must reach the API's route of pattern:
-// the reads, while the tools only read. With the tools that write, every
-// route.
-func mustReach(pattern string) bool {
-	return strings.HasPrefix(pattern, "GET ")
-}
-
-// everyCall are calls of the tools that together reach every route they
-// have.
+// everyCall are calls of the tools that together reach every route of the
+// API, each with a success; the writes with new keys.
 func everyCall(o *office) []struct {
 	tool string
 	args args
 } {
-	return []struct {
+	documents := func(target string) []any { return []any{o.doc("d", target, args{"n": 1})} }
+	calls := []struct {
 		tool string
 		args args
 	}{
@@ -37,54 +31,68 @@ func everyCall(o *office) []struct {
 		{"list_task_records", args{"project_id": o.p, "task_id": o.a, "kind": "documents"}},
 		{"list_tasks", args{"project_id": o.p}},
 		{"list_tasks", args{"project_id": o.p, "ready_only": true}},
+		{"register_content_schema", args{"target": "wait", "schema": true}},
+		{"create_workflow", args{"documents": documents("workflow")}},
+		{"register_workflow_version", args{"workflow_id": o.w, "states": []any{state0("only")}, "initial_state": "only", "finished_states": []string{"only"}}},
+		{"attach_workflow_documents", args{"workflow_id": o.w, "documents": documents("workflow")}},
+		{"attach_workflow_documents", args{"workflow_id": o.w, "version_id": o.v2, "documents": documents("version")}},
+		{"create_project", args{"documents": documents("project")}},
+		{"apply_changes", args{"project_id": o.p, "operations": []any{args{"op": "create_task", "ref": "n", "version": o.v2}}}},
+		{"set_wip_limit", args{"project_id": o.p, "max_wip": 9}},
+		{"set_wip_limit", args{"max_wip": 9}},
 	}
+	for _, c := range calls {
+		if !slices.Contains(readNames, c.tool) {
+			c.args[keyArgument] = newKey()
+		}
+	}
+	return calls
 }
 
-// outputSchemas are the output schemas cs is given, by tool.
-func outputSchemas(t *testing.T, cs *sdk.ClientSession) map[string]*jsonschema.Resolved {
+// schemasOf are the schemas cs is given, by tool: each input schema, or
+// each output schema.
+func schemasOf(t *testing.T, cs *sdk.ClientSession, output bool) map[string]*jsonschema.Resolved {
 	t.Helper()
-	list, err := cs.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	schemas := map[string]*jsonschema.Resolved{}
-	for _, tool := range list.Tools {
-		s := decode[*jsonschema.Schema](t, tool.OutputSchema)
-		if schemas[tool.Name], err = s.Resolve(nil); err != nil {
-			t.Fatalf("%s: %v", tool.Name, err)
+	for name, tool := range listTools(t, cs) {
+		schema := tool.InputSchema
+		if output {
+			schema = tool.OutputSchema
 		}
+		schemas[name] = resolvedSchema(t, schema)
 	}
 	return schemas
 }
 
-// The tools reach every route of the API they must, each with a success: an
-// agent can read all that a client of the API can. Each answer is valid
-// against its tool's output schema.
+// The tools reach every route of the API, each with a success: an agent
+// can do all that a client of the API can. Each call's arguments are valid
+// against its tool's input schema, and its answer against its output
+// schema.
 func TestTheToolsReachTheAPI(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	o := newOffice(t, e)
 	cs := e.session(t, fullPath, nil)
-	schemas := outputSchemas(t, cs)
+	inputs, outputs := schemasOf(t, cs, false), schemasOf(t, cs, true)
 	for _, c := range everyCall(o) {
+		if err := inputs[c.tool].Validate(asJSON(t, c.args)); err != nil {
+			t.Errorf("%s %v: %v", c.tool, c.args, err)
+		}
 		got := call[any](t, cs, c.tool, c.args)
 		// The server does not check its output; this does, for every tool.
-		if err := schemas[c.tool].Validate(got); err != nil {
+		if err := outputs[c.tool].Validate(got); err != nil {
 			t.Errorf("%s %v: %v", c.tool, c.args, err)
 		}
 	}
-	var must int
-	for _, pattern := range e.api.Patterns() {
-		if !mustReach(pattern) {
-			continue
-		}
-		must++
+	patterns := e.api.Patterns()
+	for _, pattern := range patterns {
 		if e.reached.count(pattern) == 0 {
 			t.Errorf("no tool reaches %s", pattern)
 		}
 	}
-	// The API's reads, as api/openapi.yaml has them.
-	if must != 14 {
-		t.Fatalf("%d routes to reach", must)
+	// The API's routes, as api/openapi.yaml has them: 14 reads and 9
+	// writes.
+	if len(patterns) != 23 {
+		t.Fatalf("%d routes to reach", len(patterns))
 	}
 }
