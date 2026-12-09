@@ -232,9 +232,38 @@ func TestTheSQLAgreesWithTheModelOnExamples(t *testing.T) {
 		`{"query": {"or": [{"field": "checks.0.state", "string": {"gt": "a"}}, {"field": "1", "eq": true}]}, "sort": [{"field": "title", "string": "desc"}, {"field": "n", "number": "asc"}]}`,
 		`{"query": {"not": {"field": "due", "date": {"gt": "2026-06-01", "lte": "2026-06-10"}}}, "sort": [{"field": "due", "date": "asc"}, {"field": "due", "date-time": "desc"}]}`,
 		`{"sort": [{"field": "due", "date-time": "asc"}, {"field": "due", "date": "desc"}, {"field": "n", "number": "desc"}, {"field": "title", "string": "asc"}]}`,
+		wholeArray(t, records),
 	} {
 		refAgree(t, pool, records, []byte(raw), records[i*3%len(records)])
 	}
+}
+
+// wholeArray is a search for the first array that a document holds at the
+// root's keys, by eq: an array equals the whole array, and not only an
+// element.
+func wholeArray(t *testing.T, records []refRecord) string {
+	for _, r := range records {
+		for _, d := range r.docs {
+			if raw, ok := arrayAt(d.content.(map[string]any)); ok {
+				return raw
+			}
+		}
+	}
+	t.Fatal("no document holds an array")
+	return ""
+}
+
+// arrayAt is the search by eq for the first array that content holds at
+// one of refKeys.
+func arrayAt(content map[string]any) (string, bool) {
+	for _, k := range refKeys {
+		if a, ok := content[k].([]any); ok && len(a) > 0 {
+			key, _ := json.Marshal(k)
+			raw, _ := json.Marshal(map[string]any{"query": map[string]any{"field": "[" + string(key) + "]", "eq": a}})
+			return string(raw), true
+		}
+	}
+	return "", false
 }
 
 // tester is a test: a testing.T or a rapid.T.
