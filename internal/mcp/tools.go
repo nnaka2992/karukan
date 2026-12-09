@@ -31,8 +31,6 @@ const (
 		"Use it to learn which states a task of that version can move to."
 	listTaskRecordsText = "Lists one kind of a task's records, oldest first, a page at a time: its status rows (each version " +
 		"and state it was in), its waits, the changes of the tasks it depends on, or its documents. Use it for a task's history."
-	listTasksText = "Lists a project's tasks, oldest first, a page at a time: each with its workflow, version, state and parent, " +
-		"and whether it has an open wait. Use it to find tasks: those in one state (state_id), or those ready to start (ready_only)."
 )
 
 // readTools are the tools that only read. The SDK lists a server's tools by
@@ -46,7 +44,7 @@ func readTools() []tool {
 		read("get_task", "Get a task", getTaskText, caller.getTask),
 		read("get_workflow", "Get a workflow", getWorkflowText, caller.getWorkflow),
 		read("list_task_records", "List a task's records", listTaskRecordsText, caller.listTaskRecords, enum("kind", kinds...)),
-		read("list_tasks", "List tasks", listTasksText, caller.listTasks),
+		searchTool(),
 	}
 }
 

@@ -67,12 +67,23 @@ func readFive(t *testing.T, e *env) (sc *readScene, p pgtype.UUID, lists map[str
 	return sc, p, lists
 }
 
+// read reads a list's first page, without page_size: a GET, or a search.
+func (s *readScene) read(path string) map[string]any {
+	if strings.Contains(path, "/search") {
+		return s.list(path, "")
+	}
+	return s.get(path).(map[string]any)
+}
+
 // readListPath is the path of a list of project p (of its task task, but
 // for its ready tasks and tasks) and the key of its items.
 func readListPath(p, task pgtype.UUID, list string) (string, string) {
 	project := "/projects/" + p.String()
-	if list == "ready-tasks" || list == "tasks" {
-		return project + "/" + list, "tasks"
+	if list == "ready-tasks" {
+		return project + "/tasks/search#ready", "tasks"
+	}
+	if list == "tasks" {
+		return project + "/tasks/search", "tasks"
 	}
 	return project + "/tasks/" + task.String() + "/" + list, strings.ReplaceAll(list, "-", "_")
 }
@@ -92,7 +103,7 @@ func TestEveryListIsPaged(t *testing.T) {
 			}
 		}
 		// No page_size: one page.
-		if got := readItemIDs(sc.get(path).(map[string]any)[key].([]any)); !slices.Equal(got, want) {
+		if got := readItemIDs(sc.read(path)[key].([]any)); !slices.Equal(got, want) {
 			t.Fatalf("%s: %v, want %v", path, got, want)
 		}
 	}
@@ -142,7 +153,7 @@ func TestAPageHoldsTheItemsAboveTheTokenCommittedBeforeIt(t *testing.T) {
 	if want := append(readStrings(lists["tasks"]), above...); !slices.Equal(got, want) {
 		t.Fatalf("walked %v, want %v (and not %v)", got, want, below)
 	}
-	all := readItemIDs(sc.get(path + "?page_size=1000").(map[string]any)[key].([]any))
+	all := readItemIDs(sc.list(path, `"page_size": 1000`)[key].([]any))
 	if want := slices.Sorted(slices.Values(append(below, got...))); len(below) != 3 || !slices.Equal(all, want) {
 		t.Fatalf("all %v, want %v", all, want)
 	}
@@ -240,7 +251,7 @@ func TestAPageSizeIsAUint64(t *testing.T) {
 }
 
 // A page has at most 1000 items: a larger page_size reads 1000, up to the
-// largest int64, which api/openapi.yaml takes; without one, a page has 100.
+// largest int64; without one, a page has 100. The task search shows it.
 func TestAPageHasAtMostAThousandItems(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -251,14 +262,14 @@ func TestAPageHasAtMostAThousandItems(t *testing.T) {
 		INSERT INTO task_status (task_id, workflow_id, version_id, state_id)
 		SELECT t.id, t.workflow_id, s.version_id, s.state_id FROM t,
 		  (SELECT version_id, state_id FROM task_status WHERE task_id = $1 ORDER BY id DESC LIMIT 1) AS s`, lists["tasks"][0])
-	path := "/projects/" + p.String() + "/tasks"
+	path := "/projects/" + p.String() + "/tasks/search"
 	for size, want := range map[string]int{"": 100, "999": 999, "1000": 1000, "1001": 1000, "9223372036854775807": 1000} {
-		page := sc.get(path + "?page_size=" + size).(map[string]any)
+		page := sc.list(path, strings.TrimSuffix(`"page_size": `+size, `"page_size": `))
 		if len(page["tasks"].([]any)) != want || page["next_page_token"] == nil {
 			t.Fatalf("page_size %q: %d tasks, next %v", size, len(page["tasks"].([]any)), page["next_page_token"])
 		}
 		if size == "1000" {
-			last := sc.get(path + "?page_size=1000&page_token=" + page["next_page_token"].(string)).(map[string]any)
+			last := sc.list(path, `"page_size": 1000, "page_token": "`+page["next_page_token"].(string)+`"`)
 			if len(last["tasks"].([]any)) != 1 || last["next_page_token"] != nil {
 				t.Fatalf("the page after 1000: %v", last)
 			}

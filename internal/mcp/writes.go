@@ -130,10 +130,7 @@ func (w write) tool(s spec) (tool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", w.name, err)
 	}
-	ownSchema, _ := json.Marshal(object{{"type", "object"}, {"properties", own.properties()}, {"required", own.required()}})
-	var checks jsonschema.Schema
-	_ = json.Unmarshal(ownSchema, &checks)
-	resolved, _ := checks.Resolve(nil) // strings with a length and a pattern: never fails
+	resolved := own.resolved()
 	t := sdk.Tool{
 		Name: w.name, Title: w.title, Description: w.description, InputSchema: json.RawMessage(input), OutputSchema: json.RawMessage(output),
 		// It writes, but adds records and changes none, and a call made
@@ -184,6 +181,15 @@ func (w write) own(key object) ownArgs {
 		own = append(own, argument{id.name, schema, !id.optional})
 	}
 	return own
+}
+
+// resolved is the schema the arguments a are checked against.
+func (a ownArgs) resolved() *jsonschema.Resolved {
+	raw, _ := json.Marshal(object{{"type", "object"}, {"properties", a.properties()}, {"required", a.required()}})
+	var checks jsonschema.Schema
+	_ = json.Unmarshal(raw, &checks)
+	resolved, _ := checks.Resolve(nil) // enums, and strings with a length and a pattern: never fails
+	return resolved
 }
 
 func (a ownArgs) properties() object {

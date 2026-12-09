@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -42,7 +43,12 @@ func (s *readScene) walk(path, key string, size int, between ...func()) []any {
 // last is empty only when it is the first.
 func (s *readScene) page(path, key string, size int, token string, first bool) ([]any, string) {
 	s.t.Helper()
-	page := s.get(path + "?page_size=" + strconv.Itoa(size) + "&page_token=" + token).(map[string]any)
+	var page map[string]any
+	if strings.Contains(path, "/search") {
+		page = s.list(path, `"page_size": `+strconv.Itoa(size)+`, "page_token": "`+token+`"`)
+	} else {
+		page = s.get(path + "?page_size=" + strconv.Itoa(size) + "&page_token=" + token).(map[string]any)
+	}
 	got := page[key].([]any)
 	next, _ := page["next_page_token"].(string)
 	if (next != "" && len(got) != size) || len(got) > size || (!first && len(got) == 0) {
@@ -118,7 +124,7 @@ func TestReadyTasksAreTheReferences(t *testing.T) {
 	sc := newReadScene(t, e)
 	rapid.Check(t, func(rt *rapid.T) {
 		project := readGenProject(rt, sc)
-		got := sc.walk("/projects/"+project.String()+"/ready-tasks", "tasks", rapid.IntRange(1, 4).Draw(rt, "page size"))
+		got := readItemIDs(sc.walk("/projects/"+project.String()+"/tasks/search#ready", "tasks", rapid.IntRange(1, 4).Draw(rt, "page size")))
 		want := readReady(t, e.admin, project)
 		if len(got) != len(want) {
 			rt.Fatalf("ready %v, want %v", got, want)

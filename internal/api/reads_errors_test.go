@@ -15,12 +15,12 @@ func (o *readOffice) readPaths() []string {
 	w, v := "/workflows/"+o.w.String(), "/versions/"+o.v2.String()
 	return []string{o.projectPath(), o.projectPath() + "/wip", "/wip", o.taskPath(o.b), "/documents/" + o.da.String(),
 		"/content-schemas/" + o.schema["task"].String(), w, w + v,
-		o.projectPath() + "/ready-tasks", o.projectPath() + "/tasks", o.taskPath(o.b) + "/statuses", o.taskPath(o.b) + "/waits",
+		o.taskPath(o.b) + "/statuses", o.taskPath(o.b) + "/waits",
 		o.taskPath(o.b) + "/dependency-changes", o.taskPath(o.b) + "/documents"}
 }
 
 // readLists are the lists' paths of readPaths.
-const readLists = 6
+const readLists = 4
 
 func TestReadsCheckTheirPathsAndQueries(t *testing.T) {
 	t.Parallel()
@@ -31,11 +31,11 @@ func TestReadsCheckTheirPathsAndQueries(t *testing.T) {
 		do(t, e.server, http.MethodGet, path, "", nil).refused(t, 400, "invalid-request", code)
 	}
 	p, b := o.projectPath(), o.taskPath(o.b)
-	for _, path := range []string{"/projects/p1", "/projects/p1/ready-tasks", "/projects/p1/wip", "/projects/p1/tasks",
+	for _, path := range []string{"/projects/p1", "/projects/p1/wip",
 		"/projects/p1/tasks/" + o.b.String(), p + "/tasks/t1", "/projects/p1/tasks/" + o.b.String() + "/waits",
 		p + "/tasks/t1/statuses", p + "/tasks/t1/waits", p + "/tasks/t1/dependency-changes", p + "/tasks/t1/documents",
 		"/documents/d1", "/content-schemas/s1", "/workflows/w1", "/workflows/w1/versions/" + o.v1.String(),
-		"/workflows/" + o.w.String() + "/versions/v1", p + "/tasks?state=todo"} {
+		"/workflows/" + o.w.String() + "/versions/v1"} {
 		refused(path, "BAD_ID")
 	}
 	for _, path := range o.readPaths()[:len(o.readPaths())-readLists] {
@@ -57,8 +57,8 @@ func TestReadsCheckTheirPathsAndQueries(t *testing.T) {
 			refused(path+"?page_token="+bad, "BAD_PAGE_TOKEN")
 		}
 	}
-	// Only the list of a project's tasks takes state.
-	for _, path := range []string{p + "/ready-tasks", b, b + "/statuses", b + "/waits", b + "/dependency-changes", b + "/documents"} {
+	// No read takes state.
+	for _, path := range []string{b, b + "/statuses", b + "/waits", b + "/dependency-changes", b + "/documents"} {
 		refused(path+"?state="+o.todo.String(), "BAD_QUERY")
 	}
 }
@@ -73,7 +73,7 @@ func TestReadsOfRecordsThatAreNotThereAre404s(t *testing.T) {
 		do(t, e.server, http.MethodGet, path, "", nil).refused(t, 404, "not-found", code)
 	}
 	nowhere, q := "/projects/"+other(), "/projects/"+o.q.String()
-	for _, path := range []string{nowhere, nowhere + "/ready-tasks", nowhere + "/wip", nowhere + "/tasks", nowhere + "/tasks/" + o.b.String()} {
+	for _, path := range []string{nowhere, nowhere + "/wip", nowhere + "/tasks/" + o.b.String()} {
 		missing(path, "PROJECT_NOT_FOUND")
 	}
 	for _, list := range []string{"", "/statuses", "/waits", "/dependency-changes", "/documents"} {

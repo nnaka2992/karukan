@@ -176,15 +176,39 @@ func TestGetTask(t *testing.T) {
 	refused(t, cs, "get_task", args{"project_id": o.p, "task_id": "a"}, `BAD_ID: task is not a UUID: "a"`)
 }
 
+// taskItem is a task search found, but its documents.
+type taskItem struct {
+	ID          string  `json:"id"`
+	Workflow    string  `json:"workflow"`
+	Version     string  `json:"version"`
+	State       state   `json:"state"`
+	Parent      *string `json:"parent"`
+	HasOpenWait bool    `json:"has_open_wait"`
+}
+
+// tasks is a page of the tasks search found.
+type tasks struct {
+	Tasks         []taskItem `json:"tasks"`
+	NextPageToken string     `json:"next_page_token"`
+}
+
+// searchTasks are the arguments of a search of the project's tasks, with
+// more.
+func searchTasks(project string, more args) args {
+	a := args{"kind": "tasks", "project_id": project}
+	maps.Copy(a, more)
+	return a
+}
+
 // A project's tasks: all of them, those in a state, or the ready ones, a
 // page at a time, each state named as the task's version names it.
-func TestListTasks(t *testing.T) {
+func TestSearchTasks(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	o := newOffice(t, e)
 	cs := e.session(t, "/mcp", nil)
 	item := func(id, version string, s state, parent *string, waiting bool) taskItem {
-		return taskItem{taskItemFields{id, o.w, version, parent, waiting}, s}
+		return taskItem{id, o.w, version, s, parent, waiting}
 	}
 	a, c, d := item(o.a, o.v1, state{o.todo, "todo"}, nil, false), item(o.c, o.v1, state{o.todo, "todo"}, &o.b, false), item(o.d, o.v1, state{o.todo, "todo"}, nil, false)
 	b, en := item(o.b, o.v2, state{o.blocked, "blocked"}, nil, true), item(o.e, o.v2, state{o.todo, "backlog"}, nil, false)
@@ -193,17 +217,16 @@ func TestListTasks(t *testing.T) {
 		args args
 		want []taskItem
 	}{
-		{args{"project_id": o.p}, []taskItem{a, b, c, d, en}},
-		{args{"project_id": o.p, "state_id": o.todo}, []taskItem{a, c, d, en}},
-		{args{"project_id": o.p, "state_id": ""}, []taskItem{a, b, c, d, en}},
-		{args{"project_id": o.p, "state_id": o.done}, []taskItem{}},
+		{args{}, []taskItem{a, b, c, d, en}},
+		{args{"state": o.todo}, []taskItem{a, c, d, en}},
+		{args{"state": o.done}, []taskItem{}},
 		// A ready task is in its version's initial state, with every task
 		// it depends on finished: not d, which depends on a.
-		{args{"project_id": o.p, "ready_only": true}, []taskItem{a, c, en}},
-		{args{"project_id": o.p, "ready_only": false, "state_id": o.blocked}, []taskItem{b}},
+		{args{"ready": true}, []taskItem{a, c, en}},
+		{args{"ready": false, "state": o.blocked}, []taskItem{b}},
 	} {
 		before := e.reached.count(versions)
-		if got := call[tasks](t, cs, "list_tasks", c.args); !slices.EqualFunc(got.Tasks, c.want, sameItem) || got.NextPageToken != "" {
+		if got := call[tasks](t, cs, "search", searchTasks(o.p, c.args)); !slices.EqualFunc(got.Tasks, c.want, sameItem) || got.NextPageToken != "" {
 			t.Fatalf("%v: %+v, want %+v", c.args, got, c.want)
 		}
 		// The names come from each version, read once in a call.
@@ -215,27 +238,25 @@ func TestListTasks(t *testing.T) {
 		args args
 		want [][]taskItem
 	}{
-		{args{"project_id": o.p, "page_size": 2}, [][]taskItem{{a, b}, {c, d}, {en}}},
-		{args{"project_id": o.p, "page_size": 1, "ready_only": true}, [][]taskItem{{a}, {c}, {en}}},
-		{args{"project_id": o.p, "page_size": 4, "state_id": o.todo}, [][]taskItem{{a, c, d, en}}},
+		{args{"page_size": 2}, [][]taskItem{{a, b}, {c, d}, {en}}},
+		{args{"page_size": 1, "ready": true}, [][]taskItem{{a}, {c}, {en}}},
+		{args{"page_size": 4, "state": o.todo}, [][]taskItem{{a, c, d, en}}},
 	} {
-		pages := walk(t, c.args, func(a args) ([]taskItem, string) {
-			got := call[tasks](t, cs, "list_tasks", a)
+		pages := walk(t, searchTasks(o.p, c.args), func(a args) ([]taskItem, string) {
+			got := call[tasks](t, cs, "search", a)
 			return got.Tasks, got.NextPageToken
 		})
 		if !slices.EqualFunc(pages, c.want, func(x, y []taskItem) bool { return slices.EqualFunc(x, y, sameItem) }) {
 			t.Fatalf("%v: %+v, want %+v", c.args, pages, c.want)
 		}
 	}
-	refused(t, cs, "list_tasks", args{"project_id": o.p, "ready_only": true, "state_id": o.todo}, "state_id and ready_only do not go together")
-	for _, ready := range []bool{false, true} {
-		refused(t, cs, "list_tasks", args{"project_id": o.p, "ready_only": ready, "page_token": "!"}, `BAD_PAGE_TOKEN: page_token "!"`)
-		refused(t, cs, "list_tasks", args{"project_id": o.p, "ready_only": ready, "page_size": 0}, `BAD_PAGE_SIZE: page_size is "0"`)
-		refused(t, cs, "list_tasks", args{"project_id": missing(), "ready_only": ready}, "PROJECT_NOT_FOUND: ")
-		refused(t, cs, "list_tasks", args{"project_id": "p", "ready_only": ready}, `BAD_ID: project is not a UUID: "p"`)
-	}
-	refused(t, cs, "list_tasks", args{"project_id": o.p, "state_id": "todo"}, `BAD_ID: state is not a UUID: "todo"`)
-	refused(t, cs, "list_tasks", args{"project_id": o.p, "page_size": "two"}, `validating "arguments": `)
+	refused(t, cs, "search", searchTasks(o.p, args{"ready": true, "state": o.todo}), "BAD_SEARCH: state and ready do not go together")
+	refused(t, cs, "search", searchTasks(o.p, args{"page_token": "!"}), `BAD_PAGE_TOKEN: page_token "!" is not a token of this search`)
+	refused(t, cs, "search", searchTasks(o.p, args{"page_size": 0}), "BAD_PAGE_SIZE: page_size is 0")
+	refused(t, cs, "search", searchTasks(missing(), nil), "PROJECT_NOT_FOUND: ")
+	refused(t, cs, "search", searchTasks("p", nil), `BAD_ID: project is not a UUID: "p"`)
+	refused(t, cs, "search", searchTasks(o.p, args{"state": "todo"}), `BAD_ID: state is not a UUID: "todo"`)
+	refused(t, cs, "search", searchTasks(o.p, args{"page_size": "two"}), "BAD_JSON: page_size is a string")
 }
 
 // sameItem says whether two items of a list of tasks are the same.

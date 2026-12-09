@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -33,6 +34,7 @@ const unavailable = "The service is unavailable for now: the read failed for now
 
 const (
 	stubTask    = `{"id": "t", "workflow": "w", "status": "s", "version": "v", "state": "x", "parent": null, "children": [], "dependencies": [], "dependents": [], "open_waits": [], "documents": []}`
+	stubFound   = `{"tasks": [{"id": "t", "workflow": "w", "version": "v", "state": "x", "parent": null, "has_open_wait": false, "documents": []}]}`
 	stubVersion = `{"id": "v", "workflow": "w", "initial_state": "x", "states": [{"id": "x", "name": "todo"}], "transitions": [], "conditions": [], "blocked_states": [], "finished_states": [], "wip_states": [], "max_depth": null, "sibling_only_dependencies": false, "documents": []}`
 )
 
@@ -56,17 +58,12 @@ func TestAFailedReadFailsTheCall(t *testing.T) {
 			_, err := c.getTask(ctx, task)
 			return err
 		}},
-		{"a listed task's version", stub{"/projects/p/tasks": ok(`{"tasks": [{"id": "t", "workflow": "w", "version": "v", "state": "x", "parent": null, "has_open_wait": false}]}`)},
-			func(c caller) error {
-				_, err := c.listTasks(ctx, tasksArgs{ProjectID: "p"})
-				return err
-			}},
-		{"a ready task", stub{"/projects/p/ready-tasks": ok(`{"tasks": ["t"]}`)}, func(c caller) error {
-			_, err := c.listTasks(ctx, tasksArgs{ProjectID: "p", ReadyOnly: true})
+		{"a search", stub{}, func(c caller) error {
+			_, err := c.search(ctx, json.RawMessage(`{"kind": "tasks", "project_id": "p"}`), searchOwn.resolved())
 			return err
 		}},
-		{"a ready task's version", stub{"/projects/p/ready-tasks": ok(`{"tasks": ["t"]}`), "/projects/p/tasks/t": ok(stubTask)}, func(c caller) error {
-			_, err := c.listTasks(ctx, tasksArgs{ProjectID: "p", ReadyOnly: true})
+		{"a found task's version", stub{"/projects/p/tasks/search": ok(stubFound)}, func(c caller) error {
+			_, err := c.search(ctx, json.RawMessage(`{"kind": "tasks", "project_id": "p"}`), searchOwn.resolved())
 			return err
 		}},
 		{"the task of status rows", stub{"/projects/p/tasks/t/statuses": ok(`{"statuses": [{"id": "s", "version": "v", "state": "x", "documents": []}]}`)},
@@ -91,13 +88,17 @@ func TestAFailedReadFailsTheCall(t *testing.T) {
 	}
 	// With every read answered, the same calls succeed.
 	all := stub{
-		"/projects/p/ready-tasks": ok(`{"tasks": ["t"]}`), "/projects/p/tasks/t": ok(stubTask), "/workflows/w/versions/v": ok(stubVersion),
+		"/projects/p/tasks/search": ok(stubFound), "/projects/p/tasks/t": ok(stubTask), "/workflows/w/versions/v": ok(stubVersion),
 		"/projects/p/tasks/t/statuses": ok(`{"statuses": [{"id": "s", "version": "v", "state": "x", "documents": []}]}`),
 	}
 	c := caller{api: all}
-	ready, err := c.listTasks(ctx, tasksArgs{ProjectID: "p", ReadyOnly: true})
-	if err != nil || len(ready.Tasks) != 1 || ready.Tasks[0].State != (state{"x", "todo"}) {
-		t.Fatalf("%+v %v", ready, err)
+	answer, err := c.search(ctx, json.RawMessage(`{"kind": "tasks", "project_id": "p"}`), searchOwn.resolved())
+	var found tasks
+	if err == nil {
+		err = json.Unmarshal(answer, &found)
+	}
+	if err != nil || len(found.Tasks) != 1 || found.Tasks[0].State != (state{"x", "todo"}) {
+		t.Fatalf("%s %v", answer, err)
 	}
 	rows, err := c.listTaskRecords(ctx, statuses)
 	if err != nil || len(rows.Statuses) != 1 || rows.Statuses[0].State != (state{"x", "todo"}) {

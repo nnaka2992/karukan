@@ -29,8 +29,9 @@ func everyCall(o *office) []struct {
 		{"list_task_records", args{"project_id": o.p, "task_id": o.b, "kind": "waits"}},
 		{"list_task_records", args{"project_id": o.p, "task_id": o.d, "kind": "dependency_changes"}},
 		{"list_task_records", args{"project_id": o.p, "task_id": o.a, "kind": "documents"}},
-		{"list_tasks", args{"project_id": o.p}},
-		{"list_tasks", args{"project_id": o.p, "ready_only": true}},
+		{"search", args{"kind": "tasks", "project_id": o.p, "query": args{"field": "name", "contains": "a"}}},
+		{"search", args{"kind": "projects", "sort": []any{args{"field": "name", "string": "asc"}}}},
+		{"search", args{"kind": "workflows"}},
 		{"register_content_schema", args{"target": "wait", "schema": true}},
 		{"create_workflow", args{"documents": documents("workflow")}},
 		{"register_workflow_version", args{"workflow_id": o.w, "states": []any{state0("only")}, "initial_state": "only", "finished_states": []string{"only"}}},
@@ -90,9 +91,9 @@ func TestTheToolsReachTheAPI(t *testing.T) {
 			t.Errorf("no tool reaches %s", pattern)
 		}
 	}
-	// The API's routes, as api/openapi.yaml has them: 14 reads and 9
-	// writes.
-	if len(patterns) != 23 {
+	// The API's routes, as api/openapi.yaml has them: 12 reads, 3
+	// searches and 9 writes.
+	if len(patterns) != 24 {
 		t.Fatalf("%d routes to reach", len(patterns))
 	}
 }

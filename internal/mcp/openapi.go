@@ -17,7 +17,9 @@ import (
 //
 // A schema of the document is JSON Schema 2020-12, which MCP's clients read,
 // with $ref to the document's components, which a tool's schema cannot
-// have: each $ref is replaced by the schema it names (resolver). The one
+// have: each $ref is replaced by the schema it names (resolver), but a
+// component that refers to itself (a search's condition), which goes in
+// the tool's $defs once, referred to there. The one
 // keyword of OpenAPI that a schema of a request or a result has is
 // discriminator: it is dropped, as each operation's schema names its op
 // with const, which says the same to a validator.
@@ -196,7 +198,7 @@ func (s spec) resolve(v any, err error) (object, error) {
 	}
 	if err == nil {
 		named, _ := schemas.(object)
-		v, err = resolver{schemas: named}.schema(v)
+		v, err = resolveSchema(named, v)
 	}
 	o, isObject := v.(object)
 	if err == nil && !isObject {
@@ -205,13 +207,32 @@ func (s spec) resolve(v any, err error) (object, error) {
 	return o, err
 }
 
+// resolveSchema is the schema v resolved against the component schemas,
+// with the $defs of those that refer to themselves.
+func resolveSchema(schemas object, v any) (any, error) {
+	d := &defs{recursive: map[string]bool{}}
+	v, err := resolver{schemas: schemas, defs: d}.schema(v)
+	if o, isObject := v.(object); isObject && len(d.members) > 0 {
+		v = append(o, member{"$defs", d.members})
+	}
+	return v, err
+}
+
+// defs are the components that refer to themselves, each resolved once:
+// the root schema's $defs.
+type defs struct {
+	recursive map[string]bool
+	members   object
+}
+
 // resolver replaces each $ref of a schema with the component schema it
 // names, which it resolves too.
 type resolver struct {
 	schemas object
 	// within are the components being resolved, outermost first: a
-	// component that refers to itself has no end.
+	// component that refers to itself has no end, so it goes in defs.
 	within []string
+	defs   *defs
 }
 
 // The keywords whose values are schemas: one schema, a list of them, or an
@@ -301,10 +322,7 @@ func (r resolver) ref(ref any, siblings object) (any, error) {
 	if !local || !found {
 		return nil, fmt.Errorf("api/openapi.yaml: $ref %v names no component schema", ref)
 	}
-	if slices.Contains(r.within, name) {
-		return nil, fmt.Errorf("api/openapi.yaml: the schema %s refers to itself", name)
-	}
-	resolved, err := resolver{r.schemas, append(slices.Clip(r.within), name)}.schema(target)
+	resolved, err := r.component(name, target)
 	if err != nil || len(siblings) == 0 {
 		return resolved, err
 	}
@@ -313,6 +331,25 @@ func (r resolver) ref(ref any, siblings object) (any, error) {
 		return nil, err
 	}
 	return besideRef(resolved, beside.(object)), nil
+}
+
+// component is the component schema target, of name, resolved: or a $ref
+// to it in the root's $defs, where it goes when it refers to itself.
+func (r resolver) component(name string, target any) (any, error) {
+	in := object{{"$ref", "#/$defs/" + name}}
+	if slices.Contains(r.within, name) {
+		r.defs.recursive[name] = true
+		return in, nil
+	}
+	if _, done := r.defs.members.get(name); done {
+		return in, nil
+	}
+	resolved, err := resolver{r.schemas, append(slices.Clip(r.within), name), r.defs}.schema(target)
+	if err != nil || !r.defs.recursive[name] {
+		return resolved, err
+	}
+	r.defs.members = append(r.defs.members, member{name, resolved})
+	return in, nil
 }
 
 // standalone are the keywords whose meaning does not depend on the other

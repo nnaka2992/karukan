@@ -40,7 +40,7 @@ A refusal lists every violation, except for STATE_NOT_IN_VERSION, VERSION_UNCHAN
 
 ## Ready tasks
 
-A task is ready when it is in the initial state of its current version, and every task that it depends on is finished. `GET /projects/{project}/ready-tasks` lists the ready tasks in the order of creation.
+A task is ready when it is in the initial state of its current version, and every task that it depends on is finished. `POST /projects/{project}/tasks/search` with `{"ready": true}` lists the ready tasks in the order of creation.
 
 ## Work in progress
 

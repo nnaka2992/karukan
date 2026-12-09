@@ -128,61 +128,12 @@ func readNamesOf(ids []pgtype.UUID) []string {
 	return names
 }
 
-// The ready tasks of p are t1, t3 and t5. The control looks finished up in
-// the version of the task that depends, not of the dependency: it drops t1
-// and adds t2 and t6.
-func TestReadReadyTasksLooksFinishedUpInTheDependencysVersion(t *testing.T) {
-	t.Parallel()
-	ctx, db, q := t.Context(), readDB(t), New()
-	ready := func(after pgtype.UUID, limit int32, project string) []string {
-		t.Helper()
-		ids := must(q.ReadReadyTasks(ctx, db, ReadReadyTasksParams{Project: readID(project), After: after, PageLimit: limit}))(t)
-		return readNamesOf(ids)
-	}
-	for _, c := range []struct {
-		got  []string
-		want []string
-	}{
-		{ready(pgtype.UUID{}, 10, "p"), []string{"t1", "t3", "t5"}},
-		{ready(readID("t1"), 1, "p"), []string{"t3"}},
-		{ready(readID("t3"), 10, "p"), []string{"t5"}},
-		{ready(pgtype.UUID{}, 10, "q"), []string{"q1"}},
-		// The project has none: one row with no task.
-		{ready(pgtype.UUID{}, 10, "r"), []string{"null"}},
-		{ready(readID("t5"), 10, "p"), []string{"null"}},
-		// No project: no row.
-		{ready(pgtype.UUID{}, 10, "t1"), nil},
-	} {
-		if !slices.Equal(c.got, c.want) {
-			t.Fatalf("ready %v, want %v", c.got, c.want)
-		}
-	}
-	control := strings.Replace(readReadyTasks, "f.version_id = o.version_id", "f.version_id = c.version_id", 1)
-	if control == readReadyTasks {
-		t.Fatal("the control is the query")
-	}
-	rows, _ := db.Query(ctx, control, nil, 10, readID("p"))
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[pgtype.UUID])
-	if got := readNamesOf(ids); err != nil || !slices.Equal(got, []string{"t2", "t3", "t5", "t6"}) {
-		t.Fatalf("the control's ready tasks %v, %v", got, err)
-	}
-}
-
 func TestTheProjectReadQueries(t *testing.T) {
 	t.Parallel()
 	ctx, db, q := t.Context(), readDB(t), New()
 	project := must(q.ReadProject(ctx, db, readID("p")))(t)
 	if !slices.Equal(readNamesOf(project.Documents), []string{"doc2"}) {
 		t.Fatalf("ReadProject = %+v", project)
-	}
-	tasks := must(q.ReadTasks(ctx, db, ReadTasksParams{Project: readID("p"), State: readID("a1"), After: readID("t1"), PageLimit: 3}))(t)
-	if len(tasks) != 3 || tasks[0].ID != readID("t2") || tasks[0].ParentID != readID("t1") || tasks[0].VersionID != readID("va1") || tasks[0].HasOpenWait ||
-		tasks[1].ID != readID("t3") || tasks[2].ID != readID("t5") || tasks[2].HasOpenWait {
-		t.Fatalf("ReadTasks = %+v", tasks)
-	}
-	tasks = must(q.ReadTasks(ctx, db, ReadTasksParams{Project: readID("p"), PageLimit: 1}))(t)
-	if len(tasks) != 1 || tasks[0].ID != readID("t1") || !tasks[0].HasOpenWait || tasks[0].StateID != readID("a1") || tasks[0].WorkflowID != readID("wa") {
-		t.Fatalf("ReadTasks = %+v", tasks)
 	}
 	// p counts t1, t2, t3, t5 and t6; all of karukan q1 too.
 	wip := must(q.ReadProjectWIP(ctx, db, readID("p")))(t)
@@ -280,8 +231,6 @@ func TestTheReadListsFail(t *testing.T) {
 	t.Parallel()
 	ctx, q, failed := t.Context(), New(), errors.New("failed")
 	for _, list := range []func(DBTX) (any, error){
-		func(db DBTX) (any, error) { return q.ReadReadyTasks(ctx, db, ReadReadyTasksParams{}) },
-		func(db DBTX) (any, error) { return q.ReadTasks(ctx, db, ReadTasksParams{}) },
 		func(db DBTX) (any, error) { return q.ReadTaskStatuses(ctx, db, ReadTaskStatusesParams{}) },
 		func(db DBTX) (any, error) { return q.ReadTaskWaits(ctx, db, ReadTaskWaitsParams{}) },
 		func(db DBTX) (any, error) {
@@ -319,8 +268,8 @@ func (p *readPlan) add(node map[string]any) {
 // sixth run on, forced here with plan_cache_mode, and with sequential scans
 // off so that the fixture's small tables plan as large ones would. Each
 // list's page bound (after) is an index condition, not a filter, so a page
-// reads only from its bound. The lists of a project's tasks, its WIP, and
-// a task's children and dependents use 0004's indexes.
+// reads only from its bound. A project's WIP, and a task's children and
+// dependents, use 0004's indexes.
 func TestTheReadPlansUseTheirIndexes(t *testing.T) {
 	t.Parallel()
 	ctx, db := t.Context(), readDB(t)
@@ -333,8 +282,6 @@ func TestTheReadPlansUseTheirIndexes(t *testing.T) {
 		indexes   []string
 		bounded   bool
 	}{
-		{readReadyTasks, "(NULL, 11, " + p + ")", []string{"tasks_project_id_id_idx"}, true},
-		{readTasks, "(NULL, NULL, 11, " + p + ")", []string{"tasks_project_id_id_idx"}, true},
 		{readTaskStatuses, "(" + task + ", NULL, 11, " + p + ")", nil, true},
 		{readTaskWaits, "(" + task + ", NULL, 11, " + p + ")", nil, true},
 		{readTaskDependencyChanges, "(" + task + ", NULL, 11, " + p + ")", nil, true},

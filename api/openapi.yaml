@@ -119,6 +119,37 @@ paths:
         "422": {$ref: "#/components/responses/KeyReused"}
         "500": {$ref: "#/components/responses/Internal"}
         "503": {$ref: "#/components/responses/Unavailable"}
+  /workflows/search:
+    post:
+      tags: [Workflows]
+      summary: Search workflows
+      description: "Finds the workflows by their documents (`query`), in the order of `sort`, or oldest first. A page at a time, each with all its documents. It writes nothing, so it takes no Idempotency-Key. A search that runs longer than 10 seconds is a 422 (SEARCH_TOO_SLOW)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SearchRequest"}
+            examples:
+              title:
+                summary: A word in the title, earliest due first
+                value:
+                  query:
+                    and:
+                      - {field: title, contains: login}
+                      - {field: due, date-time: {gte: "2026-06-01T00:00:00+09:00"}}
+                  sort:
+                    - {field: due, date-time: asc}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkflowSearchList"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/SearchTooSlow"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
   /workflows/{workflow}:
     get:
       tags: [Workflows]
@@ -308,6 +339,37 @@ paths:
         "422": {$ref: "#/components/responses/KeyReused"}
         "500": {$ref: "#/components/responses/Internal"}
         "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/search:
+    post:
+      tags: [Projects]
+      summary: Search projects
+      description: "Finds the projects by their documents (`query`), in the order of `sort`, or oldest first. A page at a time, each with all its documents. It writes nothing, so it takes no Idempotency-Key. A search that runs longer than 10 seconds is a 422 (SEARCH_TOO_SLOW)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SearchRequest"}
+            examples:
+              title:
+                summary: A word in the title, earliest due first
+                value:
+                  query:
+                    and:
+                      - {field: title, contains: login}
+                      - {field: due, date-time: {gte: "2026-06-01T00:00:00+09:00"}}
+                  sort:
+                    - {field: due, date-time: asc}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectSearchList"}
+        "400": {$ref: "#/components/responses/ReadBadRequest"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/SearchTooSlow"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
   /projects/{project}:
     get:
       tags: [Projects]
@@ -373,47 +435,38 @@ paths:
         "422": {$ref: "#/components/responses/RulesOrKeyReused"}
         "500": {$ref: "#/components/responses/Internal"}
         "503": {$ref: "#/components/responses/Unavailable"}
-  /projects/{project}/tasks:
-    get:
+  /projects/{project}/tasks/search:
+    post:
       tags: [Tasks]
-      summary: List tasks
-      description: "Lists a project's tasks, oldest first, a page at a time, each with its current version and state."
+      summary: Search tasks
+      description: "Finds a project's tasks by their documents (`query`), in the order of `sort`, or oldest first; `state` or `ready` keeps only some of them. Each task is shown as in the list of tasks. A page at a time, each with all its documents. It writes nothing, so it takes no Idempotency-Key. A search that runs longer than 10 seconds is a 422 (SEARCH_TOO_SLOW)."
       parameters:
         - {$ref: "#/components/parameters/Project"}
-        - name: state
-          in: query
-          allowEmptyValue: true
-          description: Keeps only the tasks whose current state this is. An empty value counts as absent.
-          schema: {$ref: "#/components/schemas/Id"}
-        - {$ref: "#/components/parameters/PageSize"}
-        - {$ref: "#/components/parameters/PageToken"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TaskSearchRequest"}
+            examples:
+              title:
+                summary: A word in the title, earliest due first
+                value:
+                  query:
+                    and:
+                      - {field: title, contains: login}
+                      - {field: due, date-time: {gte: "2026-06-01T00:00:00+09:00"}}
+                  sort:
+                    - {field: due, date-time: asc}
       responses:
         "200":
           description: OK
           content:
             application/json:
-              schema: {$ref: "#/components/schemas/TaskList"}
+              schema: {$ref: "#/components/schemas/TaskSearchList"}
         "400": {$ref: "#/components/responses/ReadBadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
-        "500": {$ref: "#/components/responses/Internal"}
-        "503": {$ref: "#/components/responses/Unavailable"}
-  /projects/{project}/ready-tasks:
-    get:
-      tags: [Tasks]
-      summary: List ready tasks
-      description: "Lists the ids of the ready tasks, oldest first, a page at a time. A ready task is in the initial state of its current version. Each of its dependencies is in a finished state of its own current version."
-      parameters:
-        - {$ref: "#/components/parameters/Project"}
-        - {$ref: "#/components/parameters/PageSize"}
-        - {$ref: "#/components/parameters/PageToken"}
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: {$ref: "#/components/schemas/ReadyTasks"}
-        "400": {$ref: "#/components/responses/ReadBadRequest"}
-        "404": {$ref: "#/components/responses/NotFound"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/SearchTooSlow"}
         "500": {$ref: "#/components/responses/Internal"}
         "503": {$ref: "#/components/responses/Unavailable"}
   /projects/{project}/tasks/{task}:
@@ -1085,7 +1138,195 @@ components:
       required: [results]
       additionalProperties: false
     NextPageToken: {type: string, description: "Present when there is a next page: send it as `page_token`."}
-    TaskItem:
+    SearchRequest:
+      type: object
+      properties:
+        query: {$ref: "#/components/schemas/Condition"}
+        sort: {$ref: "#/components/schemas/Sort"}
+        page_size: {$ref: "#/components/schemas/SearchPageSize"}
+        page_token: {$ref: "#/components/schemas/SearchPageToken"}
+      additionalProperties: false
+      description: "A search of records by their documents. Without `query`, every record."
+    TaskSearchRequest:
+      type: object
+      properties:
+        query: {$ref: "#/components/schemas/Condition"}
+        sort: {$ref: "#/components/schemas/Sort"}
+        state:
+          $ref: "#/components/schemas/Id"
+          description: Keeps only the tasks whose current state this is.
+        ready: {type: boolean, description: "Keeps only the ready tasks: in their version's initial state, with every task they depend on in a finished state. Not with `state` (BAD_SEARCH)."}
+        page_size: {$ref: "#/components/schemas/SearchPageSize"}
+        page_token: {$ref: "#/components/schemas/SearchPageToken"}
+      additionalProperties: false
+      description: "A search of a project's tasks by their documents. Without `query`, every task."
+    SearchPageSize: {type: integer, minimum: 1, default: 100, description: "The most records the page holds. A value above 1000 is read as 1000."}
+    SearchPageToken:
+      type: string
+      pattern: "^[A-Za-z0-9_-]{32}$"
+      description: "The `next_page_token` of the previous page of the same search."
+    Condition:
+      description: >-
+        A condition on a record's documents. A record meets a field or schema condition when one of its documents
+        does: the conditions of an `and` may be met by different documents. `same_document` makes one document meet
+        every condition inside it, and `elem_match` one element of an array. `not` holds when no document, or that
+        document or element, meets the condition. At most 100 conditions, groups counted
+        (TOO_MANY_CONDITIONS), nested at most 8 deep.
+      oneOf:
+        - type: object
+          properties:
+            and: {type: array, minItems: 1, items: {$ref: "#/components/schemas/Condition"}}
+          required: [and]
+          additionalProperties: false
+        - type: object
+          properties:
+            or: {type: array, minItems: 1, items: {$ref: "#/components/schemas/Condition"}}
+          required: [or]
+          additionalProperties: false
+        - type: object
+          properties:
+            not: {$ref: "#/components/schemas/Condition"}
+          required: [not]
+          additionalProperties: false
+        - type: object
+          properties:
+            same_document: {$ref: "#/components/schemas/Condition"}
+          required: [same_document]
+          additionalProperties: false
+        - type: object
+          properties:
+            schema:
+              $ref: "#/components/schemas/Id"
+              description: "The document follows this content schema. Not inside `elem_match`."
+          required: [schema]
+          additionalProperties: false
+        - $ref: "#/components/schemas/FieldCondition"
+    Field:
+      type: string
+      minLength: 1
+      description: >-
+        A field of the document by its dot path from the root: `title`, `checks.state`. A segment holding any of
+        . [ ] or " is a JSON string in brackets: `a["b.c"]`. An array on the path is crossed. A segment of digits
+        also names an array's position (`checks.1.state`). At most 32 segments, 4 of them digits.
+    FieldCondition:
+      oneOf:
+        - type: object
+          properties:
+            field: {$ref: "#/components/schemas/Field"}
+            eq: {description: "The value equals this JSON value, or an array holds it. Compared as stored: no folding."}
+          required: [field, eq]
+          additionalProperties: false
+        - type: object
+          properties:
+            field: {$ref: "#/components/schemas/Field"}
+            contains: {type: string, minLength: 1, description: "A string value holds this text, both folded (NFKC, then case folding)."}
+          required: [field, contains]
+          additionalProperties: false
+        - type: object
+          properties:
+            field: {$ref: "#/components/schemas/Field"}
+            exists: {const: true, description: "The field is there; use `not` for a field that is not."}
+          required: [field, exists]
+          additionalProperties: false
+        - type: object
+          properties:
+            field: {$ref: "#/components/schemas/Field"}
+            string: {$ref: "#/components/schemas/StringRange"}
+          required: [field, string]
+          additionalProperties: false
+        - type: object
+          properties:
+            field: {$ref: "#/components/schemas/Field"}
+            number: {$ref: "#/components/schemas/NumberRange"}
+          required: [field, number]
+          additionalProperties: false
+        - type: object
+          properties:
+            field: {$ref: "#/components/schemas/Field"}
+            date: {$ref: "#/components/schemas/DateRange"}
+          required: [field, date]
+          additionalProperties: false
+        - type: object
+          properties:
+            field: {$ref: "#/components/schemas/Field"}
+            date-time: {$ref: "#/components/schemas/DateTimeRange"}
+          required: [field, date-time]
+          additionalProperties: false
+        - type: object
+          properties:
+            field: {$ref: "#/components/schemas/Field"}
+            elem_match: {$ref: "#/components/schemas/Condition"}
+          required: [field, elem_match]
+          additionalProperties: false
+      description: >-
+        A condition on a field's value. A range compares the values of its type only, one value meeting every
+        bound: `string` by code point, `number`, `date` (RFC 3339 full-date), `date-time` (RFC 3339, with an offset).
+        A value that is not of the type does not match.
+    StringRange:
+      type: object
+      properties: {gt: {type: string}, gte: {type: string}, lt: {type: string}, lte: {type: string}}
+      minProperties: 1
+      additionalProperties: false
+      allOf: [{not: {required: [gt, gte]}}, {not: {required: [lt, lte]}}]
+    NumberRange:
+      type: object
+      properties: {gt: {type: number}, gte: {type: number}, lt: {type: number}, lte: {type: number}}
+      minProperties: 1
+      additionalProperties: false
+      allOf: [{not: {required: [gt, gte]}}, {not: {required: [lt, lte]}}]
+    DateRange:
+      type: object
+      properties:
+        gt: {type: string, format: date}
+        gte: {type: string, format: date}
+        lt: {type: string, format: date}
+        lte: {type: string, format: date}
+      minProperties: 1
+      additionalProperties: false
+      allOf: [{not: {required: [gt, gte]}}, {not: {required: [lt, lte]}}]
+    DateTimeRange:
+      type: object
+      properties:
+        gt: {type: string, format: date-time}
+        gte: {type: string, format: date-time}
+        lt: {type: string, format: date-time}
+        lte: {type: string, format: date-time}
+      minProperties: 1
+      additionalProperties: false
+      allOf: [{not: {required: [gt, gte]}}, {not: {required: [lt, lte]}}]
+    Sort:
+      type: array
+      maxItems: 5
+      items:
+        type: object
+        properties:
+          field: {$ref: "#/components/schemas/Field"}
+          string: {enum: [asc, desc]}
+          number: {enum: [asc, desc]}
+          date: {enum: [asc, desc]}
+          date-time: {enum: [asc, desc]}
+        required: [field]
+        minProperties: 2
+        maxProperties: 2
+        additionalProperties: false
+      description: >-
+        The keys the records are ordered by, then their ids. A key names a field and a type. A record's value is
+        the field's value of that type in its latest document that has one; of an array, the least element
+        ascending and the greatest descending. A record without a value comes last.
+    SearchDocument:
+      type: object
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        schema_id: {$ref: "#/components/schemas/Id"}
+        content: {description: "The document, as the client sent it."}
+        matched: {type: boolean, description: "The document meets a condition of the query outside any `not`."}
+      required: [id, schema_id, content, matched]
+      additionalProperties: false
+    SearchDocuments:
+      type: array
+      items: {$ref: "#/components/schemas/SearchDocument"}
+      description: "All the record's documents, oldest first."
+    TaskSearchItem:
       type: object
       properties:
         id: {$ref: "#/components/schemas/Id"}
@@ -1097,26 +1338,36 @@ components:
             - {$ref: "#/components/schemas/Id"}
             - {type: "null"}
         has_open_wait: {type: boolean}
-      required: [id, workflow, version, state, parent, has_open_wait]
+        documents: {$ref: "#/components/schemas/SearchDocuments"}
+      required: [id, workflow, version, state, parent, has_open_wait, documents]
       additionalProperties: false
-    TaskList:
+    TaskSearchList:
       type: object
       properties:
-        tasks:
-          type: array
-          items: {$ref: "#/components/schemas/TaskItem"}
-        next_page_token: {$ref: "#/components/schemas/NextPageToken"}
+        tasks: {type: array, items: {$ref: "#/components/schemas/TaskSearchItem"}}
+        next_page_token: {$ref: "#/components/schemas/SearchPageToken"}
       required: [tasks]
       additionalProperties: false
-    ReadyTasks:
+    RecordSearchItem:
       type: object
       properties:
-        tasks:
-          type: array
-          items: {$ref: "#/components/schemas/Id"}
-          description: "The ready tasks, oldest first."
-        next_page_token: {$ref: "#/components/schemas/NextPageToken"}
-      required: [tasks]
+        id: {$ref: "#/components/schemas/Id"}
+        documents: {$ref: "#/components/schemas/SearchDocuments"}
+      required: [id, documents]
+      additionalProperties: false
+    ProjectSearchList:
+      type: object
+      properties:
+        projects: {type: array, items: {$ref: "#/components/schemas/RecordSearchItem"}}
+        next_page_token: {$ref: "#/components/schemas/SearchPageToken"}
+      required: [projects]
+      additionalProperties: false
+    WorkflowSearchList:
+      type: object
+      properties:
+        workflows: {type: array, items: {$ref: "#/components/schemas/RecordSearchItem"}}
+        next_page_token: {$ref: "#/components/schemas/SearchPageToken"}
+      required: [workflows]
       additionalProperties: false
     Task:
       type: object
@@ -1275,6 +1526,7 @@ components:
             - BAD_QUERY
             - BAD_REF
             - BAD_RELATION
+            - BAD_SEARCH
             - BAD_STATE
             - BAD_TARGET
             - BAD_TRANSITION
@@ -1291,6 +1543,7 @@ components:
             - SCHEMA_INVALID
             - SCHEMA_TOO_COMPLEX
             - STATE_NOT_IN_WORKFLOW
+            - TOO_MANY_CONDITIONS
             - TOO_MANY_DOCUMENTS
             - TOO_MANY_OPERATIONS
             - TOO_MANY_STATES
@@ -1385,6 +1638,17 @@ components:
       required: [type, title, status, detail]
       additionalProperties: false
       description: "The key is stored with another request: another endpoint, path or body."
+    SearchTooSlow:
+      type: object
+      properties:
+        type: {const: /problems/search-too-slow}
+        title: {const: The search took too long}
+        status: {const: 422}
+        detail: {type: string}
+        code: {const: SEARCH_TOO_SLOW}
+      required: [type, title, status, detail, code]
+      additionalProperties: false
+      description: "The search ran longer than 10 seconds. The same search would again: narrow it."
     Internal:
       type: object
       properties:
@@ -1566,6 +1830,11 @@ components:
             oneOf:
               - {$ref: "#/components/schemas/RuleViolation"}
               - {$ref: "#/components/schemas/KeyReused"}
+    SearchTooSlow:
+      description: The search ran too long.
+      content:
+        "application/problem+json":
+          schema: {$ref: "#/components/schemas/SearchTooSlow"}
     Internal:
       description: An error inside karukan.
       content:

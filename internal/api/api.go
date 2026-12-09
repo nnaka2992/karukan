@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -43,12 +44,16 @@ type Server struct {
 	// (tests check that the known answers fail without R3).
 	checkVersion func(rules.Registration[string]) []rules.StateViolation[string]
 	changes      *changes.Service
+	// searchTimeout is how long a search may run: searchTimeout (tests
+	// shorten it).
+	searchTimeout time.Duration
 }
 
 // New is a server on db that logs its failures to log; a project's changes
 // have at most maxOps operations.
 func New(db DB, log *slog.Logger, maxOps int) *Server {
-	return &Server{db: db, runner: &call.Runner{DB: db, Log: log}, checkVersion: rules.CheckVersion[string], changes: changes.New(maxOps)}
+	return &Server{db: db, runner: &call.Runner{DB: db, Log: log}, checkVersion: rules.CheckVersion[string], changes: changes.New(maxOps),
+		searchTimeout: searchTimeout}
 }
 
 // route is one of the API's routes: a ServeMux pattern ("METHOD /path")
@@ -70,6 +75,9 @@ func (s *Server) routes() []route {
 		{"POST /projects", s.createProject},
 		{"POST /projects/{project}/changes", s.changeProject},
 		{"POST /projects/{project}/wip-limits", s.setProjectWIPLimit},
+		{"POST /projects/{project}/tasks/search", s.searchTasks},
+		{"POST /projects/search", s.searchProjects},
+		{"POST /workflows/search", s.searchWorkflows},
 		{"POST /wip-limits", s.setGlobalWIPLimit},
 	}...)
 }

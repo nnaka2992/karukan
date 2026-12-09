@@ -81,8 +81,7 @@ func TestEachReadIsOneStatement(t *testing.T) {
 	e := newEnv(t)
 	o := newReadOffice(t, e)
 	other := id.V7(time.Now()).String()
-	missing := []string{"/projects/" + other, "/projects/" + other + "/ready-tasks", "/projects/" + other + "/tasks",
-		"/projects/" + other + "/wip", o.taskPath(o.qt), o.taskPath(o.qt) + "/statuses", o.taskPath(o.qt) + "/waits",
+	missing := []string{"/projects/" + other, "/projects/" + other + "/wip", o.taskPath(o.qt), o.taskPath(o.qt) + "/statuses", o.taskPath(o.qt) + "/waits",
 		o.taskPath(o.qt) + "/dependency-changes", o.taskPath(o.qt) + "/documents", "/documents/" + other,
 		"/content-schemas/" + other, "/workflows/" + other, "/workflows/" + o.w.String() + "/versions/" + other}
 	for _, c := range []struct {
@@ -91,9 +90,9 @@ func TestEachReadIsOneStatement(t *testing.T) {
 		statements int32
 	}{
 		{o.readPaths(), http.StatusOK, 1},
-		{[]string{o.projectPath() + "/tasks?page_size=2&state=" + o.todo.String(), o.taskPath(o.b) + "/waits?page_size=1"}, http.StatusOK, 1},
+		{[]string{o.taskPath(o.b) + "/waits?page_size=1"}, http.StatusOK, 1},
 		{missing, http.StatusNotFound, 1},
-		{[]string{"/projects/p1", o.projectPath() + "/tasks?page_size=0", "/wip?x=1"}, http.StatusBadRequest, 0},
+		{[]string{"/projects/p1", o.taskPath(o.b) + "/waits?page_size=0", "/wip?x=1"}, http.StatusBadRequest, 0},
 	} {
 		for _, path := range c.paths {
 			watch := &readWatch{DB: e.pool}

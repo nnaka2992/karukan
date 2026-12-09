@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 )
 
@@ -275,99 +274,4 @@ func (c caller) statuses(ctx context.Context, args recordsArgs, rows []apiStatus
 		statuses[i] = status{row.statusFields, n.state(row.State)}
 	}
 	return statuses, nil
-}
-
-// list_tasks
-
-type tasksArgs struct {
-	ProjectID string `json:"project_id" jsonschema:"The project's id."`
-	StateID   string `json:"state_id,omitempty" jsonschema:"Only the tasks whose current state this is, by id. Not with ready_only."`
-	ReadyOnly bool   `json:"ready_only,omitempty" jsonschema:"Only the ready tasks: in their version's initial state, with every task they depend on in a finished state."`
-	PageSize  *int   `json:"page_size,omitempty" jsonschema:"The most tasks the page holds, from 1; above 1000 is read as 1000. By default 100."`
-	PageToken string `json:"page_token,omitempty" jsonschema:"The next_page_token of the page before, for the page after it."`
-}
-
-type taskItemFields struct {
-	ID          string  `json:"id"`
-	Workflow    string  `json:"workflow"`
-	Version     string  `json:"version" jsonschema:"The task's current version."`
-	Parent      *string `json:"parent" jsonschema:"The task's parent, or null."`
-	HasOpenWait bool    `json:"has_open_wait"`
-}
-
-type (
-	apiTaskItem struct {
-		taskItemFields
-		State string `json:"state"`
-	}
-	taskItem struct {
-		taskItemFields
-		State state `json:"state" jsonschema:"The task's current state."`
-	}
-)
-
-type tasks struct {
-	Tasks         []taskItem `json:"tasks"`
-	NextPageToken string     `json:"next_page_token,omitempty" jsonschema:"Present when there is a next page: send it as page_token."`
-}
-
-// errReadyInState is the error of a list_tasks with both state_id and
-// ready_only.
-var errReadyInState = errors.New("state_id and ready_only do not go together: a ready task is in its version's initial state")
-
-func (c caller) listTasks(ctx context.Context, args tasksArgs) (tasks, error) {
-	if args.ReadyOnly {
-		return c.readyTasks(ctx, args)
-	}
-	q := pageQuery(args.PageSize, args.PageToken)
-	if args.StateID != "" {
-		q.Set("state", args.StateID)
-	}
-	var page struct {
-		Tasks         []apiTaskItem `json:"tasks"`
-		NextPageToken string        `json:"next_page_token"`
-	}
-	if err := c.get(ctx, apiPath("projects", args.ProjectID, "tasks"), q, &page); err != nil {
-		return tasks{}, err
-	}
-	versions := c.versions()
-	items := make([]taskItem, len(page.Tasks))
-	for i, t := range page.Tasks {
-		n, err := versions.of(ctx, t.Workflow, t.Version)
-		if err != nil {
-			return tasks{}, err
-		}
-		items[i] = taskItem{t.taskItemFields, n.state(t.State)}
-	}
-	return tasks{items, page.NextPageToken}, nil
-}
-
-// readyTasks lists a page of a project's ready tasks, each read as a task,
-// so that its item is the same as list_tasks gives.
-func (c caller) readyTasks(ctx context.Context, args tasksArgs) (tasks, error) {
-	if args.StateID != "" {
-		return tasks{}, errReadyInState
-	}
-	var page struct {
-		Tasks         []string `json:"tasks"`
-		NextPageToken string   `json:"next_page_token"`
-	}
-	if err := c.get(ctx, apiPath("projects", args.ProjectID, "ready-tasks"), pageQuery(args.PageSize, args.PageToken), &page); err != nil {
-		return tasks{}, err
-	}
-	versions := c.versions()
-	items := make([]taskItem, len(page.Tasks))
-	for i, id := range page.Tasks {
-		var t apiTask
-		err := c.get(ctx, apiPath("projects", args.ProjectID, "tasks", id), nil, &t)
-		var n names
-		if err == nil {
-			n, err = versions.of(ctx, t.Workflow, t.Version)
-		}
-		if err != nil {
-			return tasks{}, err
-		}
-		items[i] = taskItem{taskItemFields{t.ID, t.Workflow, t.Version, t.Parent, len(t.OpenWaits) > 0}, n.state(t.State)}
-	}
-	return tasks{items, page.NextPageToken}, nil
 }

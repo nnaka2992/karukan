@@ -18,6 +18,7 @@ package mcp
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -150,13 +151,13 @@ func whileRequested(ctx context.Context) (context.Context, context.CancelFunc) {
 // as api/openapi.yaml's info.version gives it.
 const serverVersion = "1"
 
-// readOnly is api for /mcp/readonly: a request with any method but GET is
-// refused (405, METHOD_NOT_ALLOWED) before api sees it. So a tool that
-// writes, served there by mistake, cannot write, whatever its annotations
-// say.
+// readOnly is api for /mcp/readonly: a request with any method but GET,
+// or POST to a search (which writes nothing), is refused (405,
+// METHOD_NOT_ALLOWED) before api sees it. So a tool that writes, served
+// there by mistake, cannot write, whatever its annotations say.
 func readOnly(api http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
+		if r.Method == http.MethodGet || (r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/search")) {
 			api.ServeHTTP(w, r)
 			return
 		}
