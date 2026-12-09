@@ -8,8 +8,10 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -154,9 +156,17 @@ func TestFromMakesOtherFailuresInternal(t *testing.T) {
 
 // Responses hold no text but English and what the client sent: every
 // type's title and every fixed detail is ASCII.
+// A search that ran too long is a 422 that says how long it may run.
+func TestASlowSearchIsA422(t *testing.T) {
+	p := SearchTooSlow(10 * time.Second)
+	if p.Status != 422 || p.Code != "SEARCH_TOO_SLOW" || p.Type != "/problems/search-too-slow" || !strings.Contains(p.Detail, "longer than 10s") {
+		t.Fatalf("%+v", p)
+	}
+}
+
 func TestTheTextIsASCII(t *testing.T) {
 	for _, p := range []*Problem{Invalid("C", "x"), Key("C", "x"), NotFound("C", "x"), MethodNotAllowed("GET", "/x"), TooLarge(1),
-		KeyReused(), Rules(nil), Unavailable(), Internal()} {
+		KeyReused(), Rules(nil), Unavailable(), Internal(), SearchTooSlow(time.Second)} {
 		for _, text := range []string{p.Type, p.Title, p.Detail, string(p.JSON())} {
 			for _, r := range text {
 				if r > unicode.MaxASCII {

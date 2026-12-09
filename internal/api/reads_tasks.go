@@ -18,8 +18,7 @@ import (
 // dependency is current when the latest change of its pair is an add; a
 // wait is open until it is closed.
 
-// taskItemView is a task in a list of tasks. Its fields are
-// store.ReadTasksRow's.
+// taskItemView is a task a search found, but its documents.
 type taskItemView struct {
 	ID          pgtype.UUID `json:"id"`
 	WorkflowID  pgtype.UUID `json:"workflow"`
@@ -27,31 +26,6 @@ type taskItemView struct {
 	StateID     pgtype.UUID `json:"state"`
 	ParentID    pgtype.UUID `json:"parent"`
 	HasOpenWait bool        `json:"has_open_wait"`
-}
-
-func (v taskItemView) readID() pgtype.UUID { return v.ID }
-
-// getTasks reads a page of a project's tasks, in the order they were made,
-// each with its current version and state, its parent, and whether it has
-// an open wait. state keeps only the tasks whose current state it is.
-func (s *Server) getTasks(w http.ResponseWriter, r *http.Request) {
-	s.serveRead(w, r, func(ctx context.Context, q url.Values) (any, error) {
-		project, page, err := readProjectPage(r, q)
-		var state pgtype.UUID
-		if err == nil && q.Get("state") != "" {
-			state, err = request.ID("state", q.Get("state"))
-		}
-		if err != nil {
-			return nil, err
-		}
-		rows, err := queries.ReadTasks(ctx, s.db, store.ReadTasksParams{Project: project, State: state, After: page.after, PageLimit: page.limit()})
-		views := readMap(rows, func(row store.ReadTasksRow) taskItemView { return taskItemView(row) })
-		if views, err = readOf(views, err, project, taskItemView.readID); err != nil {
-			return nil, err
-		}
-		views, next := readCut(views, page, taskItemView.readID)
-		return readListBody("tasks", views, next), nil
-	}, "page_size", "page_token", "state")
 }
 
 // readTaskPath is the project and the task a read's path names.

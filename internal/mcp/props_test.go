@@ -11,12 +11,16 @@ import (
 	"pgregory.net/rapid"
 )
 
-// stateID draws a state id: a few, so that draws meet.
-var stateID = rapid.SampledFrom([]string{"s0", "s1", "s2", "s3", "s4", "s5"})
+// stateID draws a state id: a few, so that draws meet. Each call is a new
+// generator: the tests run in parallel, and rapid v1.3.0 races when two
+// goroutines draw from one generator.
+func stateID() *rapid.Generator[string] {
+	return rapid.SampledFrom([]string{"s0", "s1", "s2", "s3", "s4", "s5"})
+}
 
 // statesOf draws a version's states: distinct ids, each with a name.
 func statesOf(t *rapid.T) []state {
-	ids := rapid.SliceOfDistinct(stateID, rapid.ID[string]).Draw(t, "ids")
+	ids := rapid.SliceOfDistinct(stateID(), rapid.ID[string]).Draw(t, "ids")
 	states := make([]state, len(ids))
 	for i, id := range ids {
 		states[i] = state{id, rapid.String().Draw(t, "name")}
@@ -38,7 +42,7 @@ func TestAStateHasItsVersionsName(t *testing.T) {
 	t.Parallel()
 	rapid.Check(t, func(t *rapid.T) {
 		states := statesOf(t)
-		ids := rapid.SliceOf(stateID).Draw(t, "asked")
+		ids := rapid.SliceOf(stateID()).Draw(t, "asked")
 		got := namesOf(states).states(ids)
 		want := make([]state, len(ids))
 		for i, id := range ids {
@@ -55,9 +59,9 @@ func TestAStateHasItsVersionsName(t *testing.T) {
 // of the ids its other fields hold.
 func drawVersion(t *rapid.T) apiVersion {
 	v := apiVersion{
-		ID: "v", Workflow: "w", InitialState: stateID.Draw(t, "initial"), States: statesOf(t),
-		BlockedStates: rapid.SliceOf(stateID).Draw(t, "blocked"), FinishedStates: rapid.SliceOf(stateID).Draw(t, "finished"),
-		WIPStates: rapid.SliceOf(stateID).Draw(t, "wip"), SiblingOnlyDependencies: rapid.Bool().Draw(t, "sibling"),
+		ID: "v", Workflow: "w", InitialState: stateID().Draw(t, "initial"), States: statesOf(t),
+		BlockedStates: rapid.SliceOf(stateID()).Draw(t, "blocked"), FinishedStates: rapid.SliceOf(stateID()).Draw(t, "finished"),
+		WIPStates: rapid.SliceOf(stateID()).Draw(t, "wip"), SiblingOnlyDependencies: rapid.Bool().Draw(t, "sibling"),
 		Documents: rapid.SliceOf(rapid.String()).Draw(t, "documents"),
 	}
 	if rapid.Bool().Draw(t, "limited") {
@@ -65,10 +69,10 @@ func drawVersion(t *rapid.T) apiVersion {
 		v.MaxDepth = &depth
 	}
 	for range rapid.IntRange(0, 4).Draw(t, "transitions") {
-		v.Transitions = append(v.Transitions, [2]string{stateID.Draw(t, "from"), stateID.Draw(t, "to")})
+		v.Transitions = append(v.Transitions, [2]string{stateID().Draw(t, "from"), stateID().Draw(t, "to")})
 	}
 	for range rapid.IntRange(0, 4).Draw(t, "conditions") {
-		v.Conditions = append(v.Conditions, apiCondition{stateID.Draw(t, "state"), rapid.SampledFrom([]string{"child", "dependency"}).Draw(t, "relation")})
+		v.Conditions = append(v.Conditions, apiCondition{stateID().Draw(t, "state"), rapid.SampledFrom([]string{"child", "dependency"}).Draw(t, "relation")})
 	}
 	return v
 }

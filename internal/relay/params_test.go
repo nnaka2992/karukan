@@ -109,10 +109,21 @@ func TestArgumentsAreMirroredIntoHeaders(t *testing.T) {
 		if err != nil || res.IsError {
 			t.Fatalf("%s: %v %+v", c.version, err, res)
 		}
-		if got := s.take(); !slices.Equal(got, c.want) {
+		if got := s.take(); !sameRequests(got, c.want) {
 			t.Fatalf("%s: the server saw %q, want %q", c.version, got, c.want)
 		}
 	}
+}
+
+// sameRequests says whether the server saw the requests want, in their
+// order but for a notification: the relay sends each message in a goroutine
+// of its own, so a notification, which has no answer to wait for, can
+// reach the server before or after the request the client sends next.
+func sameRequests(got, want []string) bool {
+	requests := func(r []string) []string {
+		return slices.DeleteFunc(slices.Clone(r), func(s string) bool { return strings.HasPrefix(s, "notifications/") })
+	}
+	return slices.Equal(requests(got), requests(want)) && slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want)))
 }
 
 // toolsServer is a server whose tools/list answers pages (its result for

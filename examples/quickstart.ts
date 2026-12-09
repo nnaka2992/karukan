@@ -62,7 +62,7 @@ type Result = {
 };
 type ChangesResponse = { documents?: Record<string, string>; results: Result[] };
 
-type ReadyTasks = { tasks: string[]; next_page_token?: string };
+type FoundTasks = { tasks: { id: string }[]; next_page_token?: string };
 type Task = {
   id: string;
   workflow: string;
@@ -240,8 +240,8 @@ names.set(design, "design");
 names.set(build, "build");
 console.log(`Created design ${design} and build ${build}; build depends on design`);
 
-const ready = must(await get<ReadyTasks>(`/projects/${project.id}/ready-tasks`));
-console.log(`Ready to start: ${ready.tasks.map(name).join(", ")}`);
+const ready = must(await post<FoundTasks>(`/projects/${project.id}/tasks/search`, { ready: true }));
+console.log(`Ready to start: ${ready.tasks.map((t) => name(t.id)).join(", ")}`);
 
 // 3. Try to start build. The condition on In progress refuses the move,
 // because design is not done. karukan lists every violation and writes

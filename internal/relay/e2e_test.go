@@ -16,11 +16,11 @@ import (
 var (
 	toolNames = []string{
 		"apply_changes", "attach_workflow_documents", "create_project", "create_workflow",
-		"get_content_schema", "get_documents", "get_global_wip", "get_project", "get_task", "get_workflow", "list_task_records", "list_tasks",
-		"register_content_schema", "register_workflow_version", "set_wip_limit",
+		"get_content_schema", "get_documents", "get_global_wip", "get_project", "get_task", "get_workflow", "list_task_records",
+		"register_content_schema", "register_workflow_version", "search", "set_wip_limit",
 	}
 	readNames = []string{
-		"get_content_schema", "get_documents", "get_global_wip", "get_project", "get_task", "get_workflow", "list_task_records", "list_tasks",
+		"get_content_schema", "get_documents", "get_global_wip", "get_project", "get_task", "get_workflow", "list_task_records", "search",
 	}
 )
 

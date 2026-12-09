@@ -69,7 +69,7 @@ Bad: {properties: {a: {$ref: "#/components/schemas/Nope"}}}
 // resolved is the schema text resolved against components, as JSON.
 func resolved(t *testing.T, text string) (string, error) {
 	t.Helper()
-	v, err := resolver{schemas: yamlValue(t, components).(object)}.schema(yamlValue(t, text))
+	v, err := resolveSchema(yamlValue(t, components).(object), yamlValue(t, text))
 	return string(mustMarshal(v)), err
 }
 
@@ -95,6 +95,10 @@ func TestRefsAreResolved(t *testing.T) {
 			`{"properties":{"discriminator":{"type":"string","minLength":1},"$ref":{"const":{"$ref":"x"}}},"enum":[{"$ref":"x"}]}`},
 		{`{if: {$ref: "#/components/schemas/Yes"}, then: {not: {$ref: "#/components/schemas/Ref"}}}`,
 			`{"if":true,"then":{"not":{"type":"string","minLength":1}}}`},
+		// A component that refers to itself goes in $defs once.
+		{`{$ref: "#/components/schemas/Self"}`, `{"$ref":"#/$defs/Self","$defs":{"Self":{"properties":{"next":{"$ref":"#/$defs/Self"}}}}}`},
+		{`{properties: {a: {$ref: "#/components/schemas/Self"}, b: {$ref: "#/components/schemas/Self", title: B}}}`,
+			`{"properties":{"a":{"$ref":"#/$defs/Self"},"b":{"$ref":"#/$defs/Self","title":"B"}},"$defs":{"Self":{"properties":{"next":{"$ref":"#/$defs/Self"}}}}}`},
 	} {
 		got, err := resolved(t, c.schema)
 		if err != nil || got != c.want {
@@ -103,9 +107,8 @@ func TestRefsAreResolved(t *testing.T) {
 	}
 }
 
-// A $ref that names no component schema, a component that refers to
-// itself, and an applicator without its schemas are errors, wherever they
-// are.
+// A $ref that names no component schema, and an applicator without its
+// schemas, are errors, wherever they are.
 func TestBadRefsAreErrors(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ schema, want string }{
@@ -113,7 +116,6 @@ func TestBadRefsAreErrors(t *testing.T) {
 		{`{$ref: Id}`, "api/openapi.yaml: $ref Id names no component schema"},
 		{`{$ref: "#/components/schemas/Nope"}`, "api/openapi.yaml: $ref #/components/schemas/Nope names no component schema"},
 		{`{$ref: "#/components/parameters/Id"}`, "api/openapi.yaml: $ref #/components/parameters/Id names no component schema"},
-		{`{$ref: "#/components/schemas/Self"}`, "api/openapi.yaml: the schema Self refers to itself"},
 		{`{$ref: "#/components/schemas/Bad"}`, "api/openapi.yaml: $ref #/components/schemas/Nope names no component schema"},
 		{`{$ref: "#/components/schemas/Id", not: {$ref: Nope}}`, "api/openapi.yaml: $ref Nope names no component schema"},
 		{`{anyOf: {type: string}}`, "api/openapi.yaml: anyOf is not a list of schemas"},
@@ -249,5 +251,17 @@ func TestAWritesArguments(t *testing.T) {
 		if _, err := w.arguments(json.RawMessage(raw), own); err == nil || !strings.HasPrefix(err.Error(), `validating "arguments": `) {
 			t.Fatalf("%q: %v", raw, err)
 		}
+	}
+}
+
+// search needs the task search's body in the document; and a call without
+// arguments has no kind.
+func TestSearchNeedsItsSchemaAndItsKind(t *testing.T) {
+	t.Parallel()
+	if _, err := searchToolOf(specOf(t, `{}`)); err == nil || !strings.HasPrefix(err.Error(), "search: api/openapi.yaml has no paths > /projects/{project}/tasks/search") {
+		t.Fatalf("a document without the search: %v", err)
+	}
+	if _, err := (caller{}).search(t.Context(), nil, searchOwn.resolved()); err == nil || !strings.Contains(err.Error(), `validating "arguments"`) {
+		t.Fatalf("no arguments: %v", err)
 	}
 }

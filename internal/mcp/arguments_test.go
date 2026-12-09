@@ -104,26 +104,29 @@ func TestArgumentsAreChecked(t *testing.T) {
 		{"get_project", args{"project_id": o.p, "projectid": o.p}},
 		{"get_project", args{"project_id": 7}},
 		{"get_project", []string{o.p}},
-		// A whole number to the schema, not to Go's int.
-		{"list_tasks", json.RawMessage(`{"project_id": "` + o.p + `", "page_size": 1e2}`)},
-		{"list_tasks", args{"project_id": o.p, "page_size": 1.5}},
-		{"list_tasks", args{"project_id": o.p, "ready_only": "yes"}},
+		{"search", args{"kind": "task", "project_id": o.p}},
+		{"search", args{"kind": "tasks", "project_id": 7}},
+		{"search", args{"project_id": o.p}},
 		{"get_content_schema", args{"schema_id": ""}},
 		{"get_workflow", args{"workflow_id": ""}},
 		{"get_project", args{"project_id": ""}},
 		{"get_task", args{"project_id": "", "task_id": o.a}},
 		{"get_task", args{"project_id": o.p, "task_id": ""}},
-		{"list_tasks", args{"project_id": ""}},
+		{"search", args{"kind": "tasks", "project_id": ""}},
 		{"list_task_records", args{"project_id": o.p, "task_id": "", "kind": "waits"}},
 		{"get_documents", args{"document_ids": []string{o.dp, ""}}},
 	} {
 		refused(t, cs, c.tool, c.args, `validating "arguments": `)
 	}
-	// The same page_size written as 100, and an empty id that may be left
-	// out, are taken.
-	if got := call[tasks](t, cs, "list_tasks", json.RawMessage(`{"project_id": "`+o.p+`", "page_size": 100}`)); len(got.Tasks) != 5 {
+	// The search's body is the API's to check: page_size written as 1e2
+	// is refused there, and 100 taken.
+	refused(t, cs, "search", json.RawMessage(`{"kind": "tasks", "project_id": "`+o.p+`", "page_size": 1e2}`), "BAD_JSON: page_size is the number 1e2")
+	if got := call[tasks](t, cs, "search", json.RawMessage(`{"kind": "tasks", "project_id": "`+o.p+`", "page_size": 100}`)); len(got.Tasks) != 5 {
 		t.Fatalf("%+v", got)
 	}
+	refused(t, cs, "search", args{"kind": "projects", "project_id": o.p}, "project_id goes with kind tasks, and only with it")
+	refused(t, cs, "search", args{"kind": "tasks"}, "project_id goes with kind tasks, and only with it")
+	// An empty id that may be left out is taken.
 	if got := call[workflow](t, cs, "get_workflow", args{"workflow_id": o.w, "version_id": ""}); got.Version == nil || got.Version.ID != o.v2 {
 		t.Fatalf("%+v", got)
 	}

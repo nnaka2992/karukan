@@ -119,8 +119,8 @@ func TestTheReadsAnswer(t *testing.T) {
 	sc := o.sc
 	sc.want(o.projectPath(), readJSON{"id": o.p, "documents": readIDs(o.dp1, o.dp2)})
 	sc.want("/projects/"+o.q.String(), readJSON{"id": o.q, "documents": readIDs()})
-	sc.want(o.projectPath()+"/ready-tasks", readJSON{"tasks": readIDs(o.a, o.d)})
-	sc.want("/projects/"+o.q.String()+"/ready-tasks", readJSON{"tasks": readIDs()})
+	sc.wantFound(o.p, `{"ready": true}`, o.a, o.d)
+	sc.wantFound(o.q, `{"ready": true}`)
 	sc.want(o.projectPath()+"/wip", readJSON{"count": 1, "limit": 2})
 	sc.want("/projects/"+o.q.String()+"/wip", readJSON{"count": 1, "limit": nil})
 	sc.want("/wip", readJSON{"count": 2, "limit": nil})
@@ -139,12 +139,13 @@ func TestTheTaskReadsAnswer(t *testing.T) {
 	none := pgtype.UUID{}
 	a, b, c := item(o.a, o.v1, o.todo, none, false), item(o.b, o.v2, o.blocked, none, true), item(o.c, o.v1, o.done, o.b, false)
 	d, e := item(o.d, o.v1, o.todo, none, false), item(o.e, o.v2, o.todo, none, false)
-	sc.want(o.projectPath()+"/tasks", readJSON{"tasks": []readJSON{a, b, c, d, e}})
-	sc.want(o.projectPath()+"/tasks?state="+o.todo.String(), readJSON{"tasks": []readJSON{a, d, e}})
-	sc.want(o.projectPath()+"/tasks?state="+o.done.String(), readJSON{"tasks": []readJSON{c}})
+	state := func(s pgtype.UUID) string { return `{"state": "` + s.String() + `"}` }
+	sc.wantItems(o.p, `{}`, a, b, c, d, e)
+	sc.wantItems(o.p, state(o.todo), a, d, e)
+	sc.wantItems(o.p, state(o.done), c)
 	// A state no task is in, and one that is no state at all.
-	sc.want(o.projectPath()+"/tasks?state="+o.doing.String(), readJSON{"tasks": []readJSON{}})
-	sc.want(o.projectPath()+"/tasks?state="+o.p.String(), readJSON{"tasks": []readJSON{}})
+	sc.wantItems(o.p, state(o.doing))
+	sc.wantItems(o.p, state(o.p))
 	sc.want(o.taskPath(o.b), readJSON{"id": o.b, "workflow": o.w, "status": o.bStatus[2], "version": o.v2, "state": o.blocked,
 		"parent": nil, "children": readIDs(o.c), "dependencies": readIDs(o.a), "dependents": readIDs(),
 		"open_waits": readIDs(o.w1), "documents": readIDs()})

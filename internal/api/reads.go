@@ -33,11 +33,9 @@ import (
 // next request sends as page_token. The token is opaque: the base64url of
 // the page's last id, so a page holds the items whose ids are greater. Rows
 // are only ever added, so a token stays valid, and no walk gives an item
-// twice. An item never leaves a project's tasks (with no state), nor a
-// task's status rows, waits, dependency changes or documents: a walk of one
-// of these gives each item committed before the walk began. A task can
-// join or leave the ready tasks, or the tasks in a state, during a walk. An
-// item whose id is below a page's last id but that commits after that page
+// twice. An item never leaves a task's status rows, waits, dependency
+// changes or documents: a walk of one of these gives each item committed
+// before the walk began. An item whose id is below a page's last id but that commits after that page
 // was read is on no later page: a writer makes the id before it commits.
 
 const (
@@ -52,10 +50,8 @@ var readPageParams = []string{"page_size", "page_token"}
 func (s *Server) readRoutes() []route {
 	return []route{
 		{"GET /projects/{project}", s.getProject},
-		{"GET /projects/{project}/ready-tasks", s.getReadyTasks},
 		{"GET /projects/{project}/wip", s.getProjectWIP},
 		{"GET /wip", s.getGlobalWIP},
-		{"GET /projects/{project}/tasks", s.getTasks},
 		{"GET /projects/{project}/tasks/{task}", s.getTask},
 		{"GET /projects/{project}/tasks/{task}/statuses", s.getStatuses},
 		{"GET /projects/{project}/tasks/{task}/waits", s.getWaits},
@@ -250,37 +246,6 @@ func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {
 		row, err := queries.ReadProject(ctx, s.db, project)
 		return projectView(row), readFound(err, readNoProject(project))
 	})
-}
-
-// getReadyTasks reads a page of a project's ready tasks: the ids of the
-// tasks in their current version's initial state whose current dependencies
-// are each in a finished state of their own current version, in the order
-// the tasks were made.
-func (s *Server) getReadyTasks(w http.ResponseWriter, r *http.Request) {
-	s.serveRead(w, r, func(ctx context.Context, q url.Values) (any, error) {
-		project, page, err := readProjectPage(r, q)
-		if err != nil {
-			return nil, err
-		}
-		ids, err := queries.ReadReadyTasks(ctx, s.db, store.ReadReadyTasksParams{Project: project, After: page.after, PageLimit: page.limit()})
-		self := func(id pgtype.UUID) pgtype.UUID { return id }
-		if ids, err = readOf(ids, err, project, self); err != nil {
-			return nil, err
-		}
-		ids, next := readCut(ids, page, self)
-		return readListBody("tasks", ids, next), nil
-	}, readPageParams...)
-}
-
-// readProjectPage reads the project a list's path names and the page its
-// query asks for.
-func readProjectPage(r *http.Request, q url.Values) (pgtype.UUID, readPage, error) {
-	project, err := request.ID("project", r.PathValue("project"))
-	if err != nil {
-		return project, readPage{}, err
-	}
-	page, err := readPageOf(q)
-	return project, page, err
 }
 
 // wipView is a WIP count and its limit (null: none). Its fields are

@@ -12,7 +12,7 @@ karukan is a workflow-rule engine for kanban boards, with an HTTP JSON API and i
 - Idempotency keys on every write, so a client can retry safely.
 - Append-only records that keep every status, wait, and dependency change readable.
 - Your own data as JSON documents, validated against JSON Schemas you register.
-- One read lists the tasks that are ready to start.
+- Search tasks, projects, and workflows by the fields of their documents, or list the ready tasks.
 - MCP tools for AI agents at `/mcp`, and the read tools alone at `/mcp/readonly`.
 - Optional HTTPS and mutual TLS, with certificates read again when they change.
 

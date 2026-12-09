@@ -4,7 +4,7 @@ These conventions apply to every endpoint. The [OpenAPI document](../api/openapi
 
 ## Requests and responses
 
-A write uses `POST`, and a read uses `GET`, which also answers `HEAD`. karukan ignores the `Content-Type` of a request. It answers with `application/json`, or `application/problem+json` for an error. A value that does not exist is `null`, and an empty list is `[]`.
+A write uses `POST`, and a read uses `GET`, which also answers `HEAD`. A search, which finds records by their documents, uses `POST` and writes nothing. karukan ignores the `Content-Type` of a request. It answers with `application/json`, or `application/problem+json` for an error. A value that does not exist is `null`, and an empty list is `[]`.
 
 The body of a write is one JSON object, at least `{}`. karukan answers `400` with `BAD_JSON` in these cases:
 
@@ -18,7 +18,7 @@ Ids are UUIDv7s, in either case. A ref names a record that the request creates, 
 
 ## Idempotency keys
 
-Every `POST` needs an `Idempotency-Key` header, with a key that the client chooses: 1 to 255 characters from 0x20 to 0x7E, compared exactly, case included. Use a random UUID, version 4 or 7, for each new request.
+Every write needs an `Idempotency-Key` header, with a key that the client chooses: 1 to 255 characters from 0x20 to 0x7E, compared exactly, case included. Use a random UUID, version 4 or 7, for each new request.
 
 | Request | Response |
 | --- | --- |
@@ -41,8 +41,8 @@ karukan checks the request itself before it looks up the idempotency key, and th
 
 ## Pagination
 
-The list endpoints return a page at a time, in id order, which is the order of creation. Each page but the last has a `next_page_token`. Pass it unchanged as `page_token` to get the next page. A token stays valid, and a walk through the pages returns no item twice. An item that commits during a walk can be missed.
+The list endpoints return a page at a time, in id order, which is the order of creation. Each page but the last has a `next_page_token`. Pass it unchanged as `page_token` to get the next page. A token stays valid, and a walk through the pages returns no item twice. An item that commits during a walk can be missed. A search's token works with the same search only, and with `sort`, a record that gets a document during a walk can come twice or be missed.
 
-Each `GET` reads one snapshot of the database, so a response never mixes records from before and after a write.
+Each `GET` and search reads one snapshot of the database, so a response never mixes records from before and after a write.
 
 For the time limits, see [Timeouts](configuration.md#timeouts).

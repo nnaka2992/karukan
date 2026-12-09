@@ -13,6 +13,7 @@ import (
 	"net"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -78,6 +79,7 @@ const (
 	titleKeyReused        = "The idempotency key was used with other content"
 	titleRules            = "The call breaks the rules; nothing was written"
 	titleUnavailable      = "The service is unavailable for now"
+	titleSearchTooSlow    = "The search took too long"
 	titleInternal         = "Internal error"
 )
 
@@ -113,6 +115,13 @@ func TooLarge(limit int) *Problem {
 func KeyReused() *Problem {
 	return &Problem{Type: "/problems/idempotency-key-reused", Title: titleKeyReused, Status: 422,
 		Detail: "a request with this idempotency key and other content was answered before"}
+}
+
+// SearchTooSlow is the 422 for a search that ran longer than limit: the
+// same search would again, so it is not a 503.
+func SearchTooSlow(limit time.Duration) *Problem {
+	return &Problem{Type: "/problems/search-too-slow", Title: titleSearchTooSlow, Status: 422, Code: "SEARCH_TOO_SLOW",
+		Detail: fmt.Sprintf("the search ran longer than %s; narrow it with more conditions, or a field it matches exactly", limit)}
 }
 
 // Rules is the 422 for a call that breaks the rules: every violation.

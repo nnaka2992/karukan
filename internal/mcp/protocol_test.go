@@ -21,11 +21,11 @@ import (
 var (
 	toolNames = []string{
 		"apply_changes", "attach_workflow_documents", "create_project", "create_workflow",
-		"get_content_schema", "get_documents", "get_global_wip", "get_project", "get_task", "get_workflow", "list_task_records", "list_tasks",
-		"register_content_schema", "register_workflow_version", "set_wip_limit",
+		"get_content_schema", "get_documents", "get_global_wip", "get_project", "get_task", "get_workflow", "list_task_records",
+		"register_content_schema", "register_workflow_version", "search", "set_wip_limit",
 	}
 	readNames = []string{
-		"get_content_schema", "get_documents", "get_global_wip", "get_project", "get_task", "get_workflow", "list_task_records", "list_tasks",
+		"get_content_schema", "get_documents", "get_global_wip", "get_project", "get_task", "get_workflow", "list_task_records", "search",
 	}
 )
 
@@ -139,7 +139,7 @@ func TestReadOnlyReads(t *testing.T) {
 	if got := call[map[string]any](t, cs, "get_global_wip", args{}); !jsonEqual(got, args{"count": 1, "limit": nil}) {
 		t.Fatalf("%v", got)
 	}
-	refused(t, cs, "list_tasks", args{"project_id": o.p, "page_token": "!"}, `BAD_PAGE_TOKEN: page_token "!"`)
+	refused(t, cs, "search", args{"kind": "tasks", "project_id": o.p, "page_token": "!"}, `BAD_PAGE_TOKEN: page_token "!"`)
 }
 
 // post sends body to path with the headers of an MCP client, and more, and

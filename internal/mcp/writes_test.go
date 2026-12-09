@@ -142,7 +142,7 @@ func TestAWriteIsReplayed(t *testing.T) {
 			t.Fatalf("%s, then %s", first, again)
 		}
 	}
-	if got := call[tasks](t, cs, "list_tasks", args{"project_id": o.p}); len(got.Tasks) != 7 {
+	if got := call[tasks](t, cs, "search", args{"kind": "tasks", "project_id": o.p}); len(got.Tasks) != 7 {
 		t.Fatalf("%d tasks", len(got.Tasks))
 	}
 	project := args{keyArgument: newKey(), "documents": nil}
@@ -228,7 +228,7 @@ func TestManyViolations(t *testing.T) {
 	want = append(want, "... and 5 more violations")
 	refused(t, cs, "apply_changes", json.RawMessage(`{"idempotency_key": "`+newKey()+`", "project_id": "`+o.p+`", "operations": `+batch+`}`),
 		strings.Join(want, "\n"))
-	if got := call[tasks](t, cs, "list_tasks", args{"project_id": o.p}); len(got.Tasks) != 5 {
+	if got := call[tasks](t, cs, "search", args{"kind": "tasks", "project_id": o.p}); len(got.Tasks) != 5 {
 		t.Fatalf("%d tasks", len(got.Tasks))
 	}
 	// A registration that breaks a rule (R3: no finished state can be
