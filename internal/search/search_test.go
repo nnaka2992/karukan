@@ -36,9 +36,26 @@ func parse(query, sort string) (*Search, error) {
 	return Parse(read(query), read(sort))
 }
 
+// nest wraps a field condition in n conditions made by wrap.
+func nest(n int, wrap func(string) string) string {
+	leaf := `{"field": "a", "eq": 1}`
+	for range n {
+		leaf = wrap(leaf)
+	}
+	return leaf
+}
+
+func not(c string) string { return `{"not": ` + c + `}` }
+
+func elemMatch(c string) string { return `{"field": "a", "elem_match": ` + c + `}` }
+
 func TestParseTakesTheConditions(t *testing.T) {
 	const schema = `"01a25aed-0059-70a3-8279-4918f486404b"`
+	const leaf = `{"field": "a", "eq": 1}`
 	for _, query := range []string{
+		nest(MaxDepth-1, not),
+		nest(MaxDepth-1, elemMatch),
+		`{"or": [` + strings.Repeat(leaf+`, `, MaxConditions-2) + leaf + `]}`,
 		`{"field": "title", "eq": "x"}`,
 		`{"field": "title", "eq": null}`,
 		`{"field": "n", "eq": [1, {"a": 2}]}`,
@@ -60,10 +77,7 @@ func TestParseTakesTheConditions(t *testing.T) {
 }
 
 func TestParseRefusesWhatIsNotACondition(t *testing.T) {
-	deep := `{"field": "a", "eq": 1}`
-	for range MaxDepth {
-		deep = `{"not": ` + deep + `}`
-	}
+	deep := nest(MaxDepth, not)
 	many := strings.Repeat(`{"field": "a", "eq": 1}, `, MaxConditions)
 	for query, want := range map[string]string{
 		`[]`:                        "query: a condition is an object",
@@ -100,6 +114,7 @@ func TestParseRefusesWhatIsNotACondition(t *testing.T) {
 		`{"field": "a", "elem_match": {"same_document": {"field": "b", "eq": 1}}}`:                               "query.elem_match.same_document: same_document is not inside elem_match",
 		`{"field": "a", "elem_match": {"field": "b", "elem_match": {"same_document": {"field": "c", "eq": 1}}}}`: "same_document is not inside elem_match",
 		deep:                       "conditions nest at most 8 deep",
+		nest(MaxDepth, elemMatch):  "conditions nest at most 8 deep",
 		`{"or": [` + many + `{}]}`: "a query has at most 100 conditions",
 	} {
 		_, err := parse(query, "")
@@ -116,11 +131,11 @@ func TestParseRefusesWhatIsNotACondition(t *testing.T) {
 }
 
 func TestParseReadsTheSort(t *testing.T) {
-	s, err := parse("", `[{"field": "due", "date-time": "asc"}, {"field": "n", "number": "desc"}, {"field": "t", "string": "asc"}, {"field": "d", "date": "desc"}]`)
+	s, err := parse("", `[{"field": "due", "date-time": "asc"}, {"field": "n", "number": "desc"}, {"field": "t", "string": "asc"}, {"field": "d", "date": "desc"}, {"field": "e", "number": "asc"}]`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.Sorted() || len(s.keys) != 4 || s.keys[0].typ != typeDateTime || s.keys[0].desc || !s.keys[1].desc || s.keys[3].typ != typeDate {
+	if !s.Sorted() || len(s.keys) != MaxSortKeys || s.keys[0].typ != typeDateTime || s.keys[0].desc || !s.keys[1].desc || s.keys[3].typ != typeDate {
 		t.Fatalf("keys = %+v", s.keys)
 	}
 	if s, _ := parse("", "[]"); s.Sorted() {

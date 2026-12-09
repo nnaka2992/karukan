@@ -117,7 +117,7 @@ func bracketed(s string, i int) (segment, int, error) {
 func (p path) jsonpaths(elements bool) []string {
 	paths := []string{"lax $"}
 	for _, seg := range p {
-		next := make([]string, 0, 2*len(paths))
+		var next []string
 		for _, prefix := range paths {
 			next = append(next, prefix+"."+quote(seg.name))
 			if seg.position {
