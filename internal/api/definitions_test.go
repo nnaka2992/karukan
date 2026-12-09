@@ -137,6 +137,17 @@ func TestTheDocumentsAreChecked(t *testing.T) {
 	}
 }
 
+// format is asserted: a date-time without an offset breaks RFC 3339.
+func TestADocumentBreakingAFormatIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	schema := e.schema(t, "project", `{"properties": {"due": {"type": "string", "format": "date-time"}}}`)
+	before := e.written(t)
+	e.post(t, "/projects", newKey(), documents(schema, `{"due": "2026-06-10T09:00:00"}`)).refused(t, 400, "invalid-request", "DOCUMENT_INVALID")
+	e.unchanged(t, before)
+	e.created(t, "/projects", documents(schema, `{"due": "2026-06-10T09:00:00+09:00"}`))
+}
+
 func TestDocumentsAreAttachedToAWorkflow(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

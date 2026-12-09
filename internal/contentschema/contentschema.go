@@ -45,7 +45,9 @@ type Schema struct {
 // the 2020-12 meta-schema. It refers to nothing outside itself: a $ref to
 // another resource is an error, because the library's default loader reads
 // local files. Unfolded, it has at most MaxSize subschemas
-// (ErrTooComplex). format is an annotation, as 2020-12 has it by default.
+// (ErrTooComplex). format is an assertion, not the annotation 2020-12 has by
+// default: a string that breaks a format the validator knows, such as
+// date-time (RFC 3339) or email, is invalid; an unknown format is not checked.
 func Compile(raw []byte) (*Schema, error) {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
@@ -56,6 +58,7 @@ func Compile(raw []byte) (*Schema, error) {
 	}
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
+	c.AssertFormat()
 	c.UseLoader(only{doc})
 	compiled, err := c.Compile(location)
 	if err != nil {
