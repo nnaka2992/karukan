@@ -204,16 +204,16 @@ func TestParsePathReadsDotPaths(t *testing.T) {
 }
 
 func TestJSONPathsReadEachPositionBothWays(t *testing.T) {
-	p, err := parsePath(`checks.1.a["b\"c\\d\u0001"].2`)
+	p, err := parsePath(`checks.1.a["b\"c\\d\u0001 e"].2`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := p.jsonpaths(true)
 	want := []string{
-		`lax $."checks"."1"."a"."b\"c\\d\u0001"."2"[*]`,
-		`lax $."checks"."1"."a"."b\"c\\d\u0001"[2][*]`,
-		`lax $."checks"[1]."a"."b\"c\\d\u0001"."2"[*]`,
-		`lax $."checks"[1]."a"."b\"c\\d\u0001"[2][*]`,
+		`lax $."checks"."1"."a"."b\"c\\d\u0001 e"."2"[*]`,
+		`lax $."checks"."1"."a"."b\"c\\d\u0001 e"[2][*]`,
+		`lax $."checks"[1]."a"."b\"c\\d\u0001 e"."2"[*]`,
+		`lax $."checks"[1]."a"."b\"c\\d\u0001 e"[2][*]`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("jsonpaths =\n%s", strings.Join(got, "\n"))

@@ -139,13 +139,12 @@ func quote(name string) string {
 	var b strings.Builder
 	b.WriteByte('"')
 	for _, r := range name {
-		switch {
-		case r == '"' || r == '\\':
+		if r == '"' || r == '\\' {
 			b.WriteByte('\\')
-			b.WriteRune(r)
-		case r < 0x20:
+		}
+		if r < 0x20 {
 			fmt.Fprintf(&b, `\u%04x`, r)
-		default:
+		} else {
 			b.WriteRune(r)
 		}
 	}
