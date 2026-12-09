@@ -359,13 +359,16 @@ func rangeBounds(typ valueType, o map[string]any, at string) ([]bound, error) {
 }
 
 var (
-	dateShape     = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
-	dateTimeShape = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$`)
+	dateShape = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+	// dateTimeShape is RFC 3339's date-time but a leap second, with an
+	// offset PostgreSQL takes: within 15:59 either way.
+	dateTimeShape = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]+)?([Zz]|[+-](0[0-9]|1[0-5]):[0-5][0-9])$`)
 )
 
 // operandOf is v, an operand of a range of typ, as text, or why it is not
 // one: a string; a number; a date (RFC 3339 full-date); a date-time (RFC
-// 3339, with an offset). PostgreSQL has no year 0, so a date is from year 1.
+// 3339, with an offset within 15:59, no leap second). PostgreSQL has no
+// year 0, so a date is from year 1.
 func operandOf(typ valueType, v any) (string, error) {
 	if typ == typeNumber {
 		n, ok := v.(json.Number)
@@ -382,7 +385,7 @@ func operandOf(typ valueType, v any) (string, error) {
 		return "", fmt.Errorf("%q is not a date such as 2026-06-10", s)
 	}
 	if typ == typeDateTime && !validTime(dateTimeShape, time.RFC3339Nano, strings.ToUpper(s)) {
-		return "", fmt.Errorf("%q is not a date-time such as 2026-06-10T09:00:00+09:00", s)
+		return "", fmt.Errorf("%q is not a date-time such as 2026-06-10T09:00:00+09:00, with an offset within 15:59", s)
 	}
 	return s, nil
 }

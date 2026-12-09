@@ -1260,7 +1260,7 @@ components:
           additionalProperties: false
       description: >-
         A condition on a field's value. A range compares the values of its type only, one value meeting every
-        bound: `string` by code point, `number`, `date` (RFC 3339 full-date), `date-time` (RFC 3339, with an offset).
+        bound: `string` by code point, `number`, `date` (RFC 3339 full-date), `date-time` (RFC 3339, with an offset within 15:59 either way, no leap second).
         A value that is not of the type does not match.
     StringRange:
       type: object

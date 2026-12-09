@@ -40,9 +40,9 @@ import (
 const searchTimeout = 10 * time.Second
 
 // readyTask is the condition a task (t, its current status c) meets when
-// it is ready, as db/queries' ReadReadyTasks has it: in its current
-// version's initial state, each current dependency in a finished state of
-// the dependency's own current version.
+// it is ready (docs/concepts.md): in its current version's initial state,
+// each current dependency in a finished state of the dependency's own
+// current version.
 const readyTask = "EXISTS (SELECT FROM versions AS v WHERE v.id = c.version_id AND v.initial_state = c.state_id) AND NOT EXISTS (" +
 	"SELECT FROM dependency_changes AS d CROSS JOIN LATERAL (SELECT s.version_id, s.state_id FROM task_status AS s " +
 	"WHERE s.task_id = d.depends_on ORDER BY s.id DESC LIMIT 1) AS o WHERE d.task_id = t.id AND d.change = 'add' " +

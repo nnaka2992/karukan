@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -91,9 +93,25 @@ func TestTheToolsReachTheAPI(t *testing.T) {
 			t.Errorf("no tool reaches %s", pattern)
 		}
 	}
+	gatePasses(t, patterns)
 	// The API's routes, as api/openapi.yaml has them: 12 reads, 3
 	// searches and 9 writes.
 	if len(patterns) != 24 {
 		t.Fatalf("%d routes to reach", len(patterns))
+	}
+}
+
+// gatePasses fails the test unless /mcp/readonly's gate, which lets a POST
+// through when its path ends in /search, passes the searches only: only
+// they end so, and no POST ends in a path value, which a request could give
+// as "search".
+func gatePasses(t *testing.T, patterns []string) {
+	t.Helper()
+	searches := slices.Sorted(maps.Values(searchKinds))
+	for _, pattern := range patterns {
+		method, path, _ := strings.Cut(pattern, " ")
+		if strings.HasSuffix(path, "/search") != slices.Contains(searches, path) || (method == "POST" && strings.HasSuffix(path, "}")) {
+			t.Errorf("%s could pass /mcp/readonly's gate", pattern)
+		}
 	}
 }

@@ -47,7 +47,8 @@ type refRecord struct {
 var (
 	refStrings = []string{"Login のリダイレクト", "login", "ＬＯＧＩＮ", "ﾛｸﾞｲﾝ", "ログイン修正", "abc", "Abd", "B", "a", "",
 		"today", "2026-06-10T09:00:00+09:00", "2026-06-10T01:00:00Z", "2026-06-10t00:30:00.5z", "2026-13-01T00:00:00Z",
-		"2026-06-10T09:00:00", "2026-06-10", "2026-06-01", "2026-02-30", "0000-01-01"}
+		"2026-06-10T09:00:00", "2026-06-10", "2026-06-01", "2026-02-30", "0000-01-01",
+		"2026-06-10T09:00:00+20:00", "2026-06-10T09:00:00+15:59", "2026-06-10T24:00:00Z", "2026-06-10T23:59:60Z"}
 	refNumbers  = []string{"0", "1", "1.0", "-2", "2.5", "10", "1e2"}
 	refKeys     = []string{"title", "tags", "due", "n", "checks", "a.b", "1", "state"}
 	refFields   = []string{"title", "tags", "due", "n", "checks", "checks.state", "checks.0.state", "checks.1.n", `["a.b"]`, "1", "state", "nothing.at.all"}
@@ -56,7 +57,7 @@ var (
 		typeString:   {"B", "a", "ab", "login", "ログ"},
 		typeNumber:   {json.Number("0"), json.Number("1"), json.Number("2.5"), json.Number("-1e1")},
 		typeDate:     {"2026-06-01", "2026-06-10", "2026-06-11"},
-		typeDateTime: {"2026-06-10T00:00:00Z", "2026-06-10T00:30:00.5Z", "2026-06-10T09:00:00+09:00", "2026-06-09T23:59:59-01:00"},
+		typeDateTime: {"2026-06-10T00:00:00Z", "2026-06-10T00:30:00.5Z", "2026-06-10T09:00:00+09:00", "2026-06-09T23:59:59-01:00", "2026-06-10T09:00:00+15:59"},
 	}
 )
 
@@ -141,9 +142,16 @@ func refLeaf(depth int, sc scope) *rapid.Generator[any] {
 func refRange(field string) *rapid.Generator[any] {
 	return rapid.Custom(func(t *rapid.T) any {
 		typ := rapid.SampledFrom(types).Draw(t, "type")
+		lower := rapid.SampledFrom([]string{"", "gt", "gte"}).Draw(t, "lower")
+		upper := rapid.SampledFrom([]string{"lt", "lte", ""}).Draw(t, "upper")
+		if lower == "" && upper == "" {
+			upper = "lt"
+		}
 		bounds := map[string]any{}
-		for _, name := range rapid.SliceOfNDistinct(rapid.SampledFrom([]string{"gt", "lte"}), 1, 2, rapid.ID).Draw(t, "bounds") {
-			bounds[name] = rapid.SampledFrom(refOperands[typ]).Draw(t, name)
+		for _, name := range []string{lower, upper} {
+			if name != "" {
+				bounds[name] = rapid.SampledFrom(refOperands[typ]).Draw(t, name)
+			}
 		}
 		return map[string]any{"field": field, string(typ): bounds}
 	})
