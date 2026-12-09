@@ -2,6 +2,7 @@ package search
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -204,32 +205,60 @@ var refTarget = Target{Link: "project_documents", Column: "project_id"}
 func TestTheSQLAgreesWithTheModel(t *testing.T) {
 	pool, records := refScene(t)
 	rapid.Check(t, func(rt *rapid.T) {
-		query := refNode(4, inRecord).Draw(rt, "query")
-		sort := refSort.Draw(rt, "sort")
-		raw, _ := json.Marshal(map[string]any{"query": query, "sort": sort})
-		body, _ := idempotency.Parse(raw)
-		s, err := Parse(body.(map[string]any)["query"], body.(map[string]any)["sort"])
-		if err != nil {
-			rt.Fatalf("Parse(%s): %v", raw, err)
-		}
-		want := s.refFind(records)
-		agree(rt, string(raw)+" found", s.find(rt, pool, pgtype.UUID{}), want)
-		anchor := records[rapid.IntRange(0, len(records)-1).Draw(rt, "anchor")]
-		after := slices.DeleteFunc(slices.Clone(want), func(r pgtype.UUID) bool { return s.refCompare(s.refRecord(records, r), anchor) <= 0 })
-		agree(rt, string(raw)+" after "+anchor.id.String()+" found", s.find(rt, pool, anchor.id), after)
-		agree(rt, string(raw)+" matched", s.matched(rt, pool), s.refMatched(records))
+		raw, _ := json.Marshal(map[string]any{"query": refNode(4, inRecord).Draw(rt, "query"), "sort": refSort.Draw(rt, "sort")})
+		refAgree(rt, pool, records, raw, records[rapid.IntRange(0, len(records)-1).Draw(rt, "anchor")])
 	})
 }
 
+// Searches of each kind of condition, nested in each scope, and sorts of
+// each type both ways, agree with the model whatever the random ones draw.
+func TestTheSQLAgreesWithTheModelOnExamples(t *testing.T) {
+	pool, records := refScene(t)
+	schema := `{"schema": "` + refSchemas[0] + `"}`
+	for i, raw := range []string{
+		`{"query": {"same_document": {"and": [` + schema + `, {"field": "title", "contains": "login"}]}}}`,
+		`{"query": {"and": [{"field": "title", "exists": true}, {"same_document": {"same_document": {"field": "tags", "eq": "a"}}}]}}`,
+		`{"query": {"same_document": {"or": [{"not": ` + schema + `}, {"field": "n", "number": {"gt": 0}}]}}}`,
+		`{"query": {"field": "checks", "elem_match": {"and": [{"field": "state", "exists": true}, {"or": [{"field": "n", "eq": 1}, {"not": {"field": "n", "exists": true}}]}]}}}`,
+		`{"query": {"field": "checks", "elem_match": {"field": "checks", "elem_match": {"field": "state", "contains": "ab"}}}}`,
+		`{"query": {"or": [{"field": "checks.0.state", "string": {"gt": "a"}}, {"field": "1", "eq": true}]}, "sort": [{"field": "title", "string": "desc"}, {"field": "n", "number": "asc"}]}`,
+		`{"query": {"not": {"field": "due", "date": {"gt": "2026-06-01", "lte": "2026-06-10"}}}, "sort": [{"field": "due", "date": "asc"}, {"field": "due", "date-time": "desc"}]}`,
+		`{"sort": [{"field": "due", "date-time": "asc"}, {"field": "due", "date": "desc"}, {"field": "n", "number": "desc"}, {"field": "title", "string": "asc"}]}`,
+	} {
+		refAgree(t, pool, records, []byte(raw), records[i*3%len(records)])
+	}
+}
+
+// tester is a test: a testing.T or a rapid.T.
+type tester interface {
+	Fatalf(format string, args ...any)
+	Context() context.Context
+}
+
+// refAgree fails the test unless the SQL and the model agree on the search
+// raw: on what it finds, what comes after anchor, and what matched.
+func refAgree(t tester, pool *pgxpool.Pool, records []refRecord, raw []byte, anchor refRecord) {
+	body, _ := idempotency.Parse(raw)
+	s, err := Parse(body.(map[string]any)["query"], body.(map[string]any)["sort"])
+	if err != nil {
+		t.Fatalf("Parse(%s): %v", raw, err)
+	}
+	want := s.refFind(records)
+	agree(t, string(raw)+" found", s.find(t, pool, pgtype.UUID{}), want)
+	after := slices.DeleteFunc(slices.Clone(want), func(r pgtype.UUID) bool { return s.refCompare(s.refRecord(records, r), anchor) <= 0 })
+	agree(t, string(raw)+" after "+anchor.id.String()+" found", s.find(t, pool, anchor.id), after)
+	agree(t, string(raw)+" matched", s.matched(t, pool), s.refMatched(records))
+}
+
 // agree fails the test unless the SQL's ids are the model's.
-func agree(t *rapid.T, what string, got, want []pgtype.UUID) {
+func agree(t tester, what string, got, want []pgtype.UUID) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("%s\n%v\nwant\n%v", what, got, want)
 	}
 }
 
 // find is what the SQL finds, after the record anchor when it is Valid.
-func (s *Search) find(t *rapid.T, pool *pgxpool.Pool, anchor pgtype.UUID) []pgtype.UUID {
+func (s *Search) find(t tester, pool *pgxpool.Pool, anchor pgtype.UUID) []pgtype.UUID {
 	a := &Args{}
 	keys := s.Keys(refTarget, "x.id", a)
 	cols := make([]string, len(keys))
@@ -246,12 +275,12 @@ func (s *Search) find(t *rapid.T, pool *pgxpool.Pool, anchor pgtype.UUID) []pgty
 }
 
 // matched are the documents the SQL says matched.
-func (s *Search) matched(t *rapid.T, pool *pgxpool.Pool) []pgtype.UUID {
+func (s *Search) matched(t tester, pool *pgxpool.Pool) []pgtype.UUID {
 	a := &Args{}
 	return ids(t, pool, "SELECT d.id FROM documents AS d WHERE "+s.Matched("d", a)+" ORDER BY d.id", a)
 }
 
-func ids(t *rapid.T, pool *pgxpool.Pool, sql string, a *Args) []pgtype.UUID {
+func ids(t tester, pool *pgxpool.Pool, sql string, a *Args) []pgtype.UUID {
 	rows, err := pool.Query(t.Context(), sql, a.Values()...)
 	if err != nil {
 		t.Fatalf("%s: %v", sql, err)
@@ -261,7 +290,7 @@ func ids(t *rapid.T, pool *pgxpool.Pool, sql string, a *Args) []pgtype.UUID {
 	for rows.Next() {
 		var u pgtype.UUID
 		if err := rows.Scan(&u); err != nil {
-			t.Fatal(err)
+			t.Fatalf("%v", err)
 		}
 		found = append(found, u)
 	}
