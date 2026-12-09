@@ -167,6 +167,7 @@ func TestParsePathReadsDotPaths(t *testing.T) {
 		`[""].x`:         {{name: ""}, {name: "x"}},
 		`["あ\n"]`:        {{name: "あ\n"}},
 		"件名.担当":          {{name: "件名"}, {name: "担当"}},
+		"a.0.1.2.3":      {{name: "a"}, {name: "0", position: true}, {name: "1", position: true}, {name: "2", position: true}, {name: "3", position: true}},
 		strings.Repeat("a.", 31) + "a": func() path {
 			p := make(path, 32)
 			for i := range p {

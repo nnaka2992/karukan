@@ -37,14 +37,19 @@ type path []segment
 
 var (
 	errField = errors.New(`a field is a dot path, such as title or checks.state, with a segment that holds . [ ] or " written as a JSON string in brackets: a["b.c"]`)
+	errLong  = fmt.Errorf("a field has at most %d segments, %d of them positions", maxSegments, maxPositions)
 	position = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})$`)
 )
 
-// parsePath reads a field's path.
+// parsePath reads a field's path. It stops at the first segment past a
+// limit, so a long field costs no more than a field at the limits.
 func parsePath(s string) (path, error) {
 	var p path
 	positions := 0
 	for i := 0; i < len(s) || len(p) == 0; {
+		if len(p) == maxSegments {
+			return nil, errLong
+		}
 		seg, next, err := segmentAt(s, i, len(p) == 0)
 		if err != nil {
 			return nil, err
@@ -52,11 +57,11 @@ func parsePath(s string) (path, error) {
 		if seg.position {
 			positions++
 		}
+		if positions > maxPositions {
+			return nil, errLong
+		}
 		p = append(p, seg)
 		i = next
-	}
-	if len(p) > maxSegments || positions > maxPositions {
-		return nil, fmt.Errorf("a field has at most %d segments, %d of them positions", maxSegments, maxPositions)
 	}
 	return p, nil
 }
