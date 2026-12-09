@@ -302,6 +302,15 @@ func TestASlowOrFailedSearchIsRefused(t *testing.T) {
 	if !strings.Contains(e.logged.String(), "permission denied") {
 		t.Fatalf("logged %s", e.logged)
 	}
+	// Each search is logged with its time, and whether it failed.
+	for _, line := range []string{"msg=search records=projects duration=", "error=true", "msg=search records=workflows duration="} {
+		if !strings.Contains(e.logged.String(), line) {
+			t.Fatalf("logged %s, without %q", e.logged, line)
+		}
+	}
+	if strings.Contains(e.logged.String(), "error=false") {
+		t.Fatalf("logged a search that did not fail as one that did: %s", e.logged)
+	}
 }
 
 // searchFault is a database whose searches fail: the statement (query),

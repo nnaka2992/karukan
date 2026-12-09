@@ -279,9 +279,9 @@ func runSearch(ctx context.Context, db DB, kind searchKind, project pgtype.UUID,
 		return nil, pgtype.UUID{}, err
 	}
 	defer rows.Close()
-	items, ids, seen := []any{}, []pgtype.UUID{}, 0
+	items, ids, read := []any{}, []pgtype.UUID{}, false
 	for rows.Next() {
-		seen++
+		read = true
 		item, id, err := scan(rows)
 		if err != nil {
 			return nil, pgtype.UUID{}, err
@@ -293,7 +293,7 @@ func runSearch(ctx context.Context, db DB, kind searchKind, project pgtype.UUID,
 	if err := rows.Err(); err != nil {
 		return nil, pgtype.UUID{}, err
 	}
-	if seen == 0 && kind.name == taskSearch.name {
+	if !read && kind.name == taskSearch.name {
 		return nil, pgtype.UUID{}, readNoProject(project)
 	}
 	if len(items) <= int(req.size) {
@@ -314,10 +314,8 @@ func searchStatement(kind searchKind, project pgtype.UUID, req searchRequest, a 
 	for i := range keys {
 		cols[i] = fmt.Sprintf("sk.s%d", i)
 	}
-	from := kind.from
-	if len(keys) > 0 {
-		from += " CROSS JOIN LATERAL (SELECT " + aliased(keys, "s") + ") AS sk"
-	}
+	// Without keys, (SELECT) is one row of no columns.
+	from := kind.from + " CROSS JOIN LATERAL (SELECT " + aliased(keys, "s") + ") AS sk"
 	anchor, conds := searchConditions(kind, req, a, cols)
 	selected := append(slices.Clone(kind.columns), cols...)
 	page := fmt.Sprintf("SELECT %s FROM %s%s WHERE %s ORDER BY %s LIMIT %d",
@@ -362,11 +360,7 @@ func searchConditions(kind searchKind, req searchRequest, a *search.Args, cols [
 	for i := range anchors {
 		names[i] = fmt.Sprintf("an.a%d", i)
 	}
-	from := ""
-	if len(anchors) > 0 {
-		from = " CROSS JOIN (SELECT " + aliased(anchors, "a") + ") AS an"
-	}
-	return from, append(conds, q.After(cols, names, "t.id", anchor))
+	return " CROSS JOIN (SELECT " + aliased(anchors, "a") + ") AS an", append(conds, q.After(cols, names, "t.id", anchor))
 }
 
 // aliased is exprs, each named prefix and its index.
