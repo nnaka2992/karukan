@@ -103,10 +103,33 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-// format is an annotation, as JSON Schema 2020-12 has it by default.
-func TestFormatIsNotAsserted(t *testing.T) {
-	if err := compile(t, `{"type": "string", "format": "email"}`).Validate([]byte(`"not an address"`)); err != nil {
-		t.Fatal(err)
+// format is an assertion: a string that breaks a known format is invalid; an
+// unknown format, and a value that is not a string, are not checked.
+func TestFormatIsAsserted(t *testing.T) {
+	for _, c := range []struct {
+		format, value string
+		valid         bool
+	}{
+		{"email", `"a@example.com"`, true},
+		{"email", `"not an address"`, false},
+		{"date-time", `"2026-06-10T09:00:00+09:00"`, true},
+		{"date-time", `"2026-06-10T09:00:00"`, false}, // no offset
+		{"date-time", `"2026-06-10"`, false},
+		{"date", `"2026-06-10"`, true},
+		{"date", `"2026-02-30"`, false},
+		{"uri", `"https://example.com/pr/1"`, true},
+		{"uri", `"pr/1"`, false},
+		{"no-such-format", `"anything"`, true},
+		{"date-time", `20260610`, true},
+	} {
+		schema := fmt.Sprintf(`{"format": %q}`, c.format)
+		err := compile(t, schema).Validate([]byte(c.value))
+		if (err == nil) != c.valid {
+			t.Errorf("Validate(%s) against %s = %v; want valid %v", c.value, schema, err, c.valid)
+		}
+		if err != nil && !strings.Contains(err.Error(), c.format) {
+			t.Errorf("Validate(%s) against %s = %v; want the format named", c.value, schema, err)
+		}
 	}
 }
 
