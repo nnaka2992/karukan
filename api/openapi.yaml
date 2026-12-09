@@ -684,7 +684,7 @@ components:
         target: {$ref: "#/components/schemas/Target"}
         schema:
           type: [object, boolean]
-          description: "A JSON Schema 2020-12 schema. `$schema`, where present, is `https://json-schema.org/draft/2020-12/schema`. `$ref` refers to nothing outside the schema. With every `$ref` followed, the schema has at most 5000 subschemas (SCHEMA_TOO_COMPLEX). `format` is asserted: a string that breaks a format the validator knows, such as `date-time` (RFC 3339, with an offset) or `email`, makes a document invalid; an unknown format is not checked. `pattern` uses the RE2 syntax of Go."
+          description: "A JSON Schema 2020-12 schema. `$schema`, where present, is `https://json-schema.org/draft/2020-12/schema`. `$ref` refers to nothing outside the schema. With every `$ref` followed, the schema has at most 5000 subschemas (SCHEMA_TOO_COMPLEX). `format` is asserted: a string that breaks `date-time` or `time` (RFC 3339, with an offset), `date`, `duration`, `email`, `hostname`, `ipv4`, `ipv6`, `uri`, `uri-reference`, `iri`, `iri-reference`, `uri-template`, `uuid`, `json-pointer`, `relative-json-pointer` or `regex` (the RE2 syntax of Go) makes a document invalid; another format, `idn-email` and `idn-hostname` among them, is not checked. `pattern` uses the RE2 syntax of Go."
       required: [target, schema]
       additionalProperties: false
     ContentSchema:
