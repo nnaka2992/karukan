@@ -154,8 +154,6 @@ func TestFromMakesOtherFailuresInternal(t *testing.T) {
 	}
 }
 
-// Responses hold no text but English and what the client sent: every
-// type's title and every fixed detail is ASCII.
 // A search that ran too long is a 422 that says how long it may run.
 func TestASlowSearchIsA422(t *testing.T) {
 	p := SearchTooSlow(10 * time.Second)
@@ -164,9 +162,20 @@ func TestASlowSearchIsA422(t *testing.T) {
 	}
 }
 
+// A stale if_status is a 409 that names the op, the task and both rows.
+func TestAChangedStatusIsA409(t *testing.T) {
+	p := StatusChanged(2, "t", "s1", "s3")
+	if p.Status != 409 || p.Code != "STATUS_CHANGED" || p.Type != "/problems/status-changed" || p.Op == nil || *p.Op != 2 ||
+		p.Detail != "op 2: the latest status row of task t is s3, not s1; nothing was written, read the task again" {
+		t.Fatalf("%+v", p)
+	}
+}
+
+// Responses hold no text but English and what the client sent: every
+// type's title and every fixed detail is ASCII.
 func TestTheTextIsASCII(t *testing.T) {
 	for _, p := range []*Problem{Invalid("C", "x"), Key("C", "x"), NotFound("C", "x"), MethodNotAllowed("GET", "/x"), TooLarge(1),
-		KeyReused(), Rules(nil), Unavailable(), Internal(), SearchTooSlow(time.Second)} {
+		KeyReused(), Rules(nil), Unavailable(), Internal(), SearchTooSlow(time.Second), StatusChanged(0, "t", "s", "l")} {
 		for _, text := range []string{p.Type, p.Title, p.Detail, string(p.JSON())} {
 			for _, r := range text {
 				if r > unicode.MaxASCII {

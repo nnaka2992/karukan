@@ -431,6 +431,7 @@ paths:
               schema: {$ref: "#/components/schemas/ChangesResponse"}
         "400": {$ref: "#/components/responses/WriteBadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/StatusChanged"}
         "413": {$ref: "#/components/responses/TooLarge"}
         "422": {$ref: "#/components/responses/RulesOrKeyReused"}
         "500": {$ref: "#/components/responses/Internal"}
@@ -1012,6 +1013,11 @@ components:
         op: {const: transition}
         task: {$ref: "#/components/schemas/TaskKey"}
         to_state: {$ref: "#/components/schemas/Id"}
+        if_status:
+          anyOf:
+            - {$ref: "#/components/schemas/Id"}
+            - {type: "null"}
+          description: "Applies the operation only while this is the task's latest status row: the `status` of a task as a read, a search or a change gave it. Otherwise karukan refuses the request (409, STATUS_CHANGED), so a client that read the task before another call moved it (a transition or a move_version) does not overwrite that move. Waits, dependencies and documents add no status row. Not for a task the request creates (IF_STATUS_OF_NEW_TASK)."
         documents:
           anyOf:
             - {$ref: "#/components/schemas/OperationDocuments"}
@@ -1029,6 +1035,11 @@ components:
           anyOf:
             - {$ref: "#/components/schemas/Id"}
             - {type: "null"}
+        if_status:
+          anyOf:
+            - {$ref: "#/components/schemas/Id"}
+            - {type: "null"}
+          description: "Applies the operation only while this is the task's latest status row: the `status` of a task as a read, a search or a change gave it. Otherwise karukan refuses the request (409, STATUS_CHANGED), so a client that read the task before another call moved it (a transition or a move_version) does not overwrite that move. Waits, dependencies and documents add no status row. Not for a task the request creates (IF_STATUS_OF_NEW_TASK)."
         documents:
           anyOf:
             - {$ref: "#/components/schemas/OperationDocuments"}
@@ -1331,6 +1342,7 @@ components:
       properties:
         id: {$ref: "#/components/schemas/Id"}
         workflow: {$ref: "#/components/schemas/Id"}
+        status: {$ref: "#/components/schemas/Id", description: "The task's latest status row, for `if_status`."}
         version: {$ref: "#/components/schemas/Id"}
         state: {$ref: "#/components/schemas/Id"}
         parent:
@@ -1339,7 +1351,7 @@ components:
             - {type: "null"}
         has_open_wait: {type: boolean}
         documents: {$ref: "#/components/schemas/SearchDocuments"}
-      required: [id, workflow, version, state, parent, has_open_wait, documents]
+      required: [id, workflow, status, version, state, parent, has_open_wait, documents]
       additionalProperties: false
     TaskSearchList:
       type: object
@@ -1374,7 +1386,7 @@ components:
       properties:
         id: {$ref: "#/components/schemas/Id"}
         workflow: {$ref: "#/components/schemas/Id"}
-        status: {$ref: "#/components/schemas/Id", description: "The task's latest status row."}
+        status: {$ref: "#/components/schemas/Id", description: "The task's latest status row, for `if_status`."}
         version: {$ref: "#/components/schemas/Id"}
         state: {$ref: "#/components/schemas/Id"}
         parent:
@@ -1534,6 +1546,7 @@ components:
             - DOCUMENT_TARGET_MISMATCH
             - DOCUMENT_UNUSED
             - DUPLICATE_REF
+            - IF_STATUS_OF_NEW_TASK
             - MISSING_FIELD
             - MULTIPLE_DEPENDENCY_CHANGES
             - MULTIPLE_STATE_OPS
@@ -1638,6 +1651,18 @@ components:
       required: [type, title, status, detail]
       additionalProperties: false
       description: "The key is stored with another request: another endpoint, path or body."
+    StatusChanged:
+      type: object
+      properties:
+        type: {const: /problems/status-changed}
+        title: {const: "The task's status changed since it was read"}
+        status: {const: 409}
+        detail: {type: string}
+        code: {const: STATUS_CHANGED}
+        op: {type: integer, minimum: 0}
+      required: [type, title, status, detail, code, op]
+      additionalProperties: false
+      description: "An operation's `if_status` is not its task's latest status row: another call moved the task (a transition or a move_version) since the client read it. Nothing was written. Read the task again, and decide again."
     SearchTooSlow:
       type: object
       properties:
@@ -1830,6 +1855,11 @@ components:
             oneOf:
               - {$ref: "#/components/schemas/RuleViolation"}
               - {$ref: "#/components/schemas/KeyReused"}
+    StatusChanged:
+      description: A task's status changed since the client read it.
+      content:
+        "application/problem+json":
+          schema: {$ref: "#/components/schemas/StatusChanged"}
     SearchTooSlow:
       description: The search ran too long.
       content:

@@ -134,7 +134,7 @@ func TestTheTaskReadsAnswer(t *testing.T) {
 	o := newReadOffice(t, newEnv(t))
 	sc := o.sc
 	item := func(task, version, state, parent pgtype.UUID, open bool) readJSON {
-		return readJSON{"id": task, "workflow": o.w, "version": version, "state": state, "parent": parent, "has_open_wait": open}
+		return readJSON{"id": task, "workflow": o.w, "status": sc.statusOf(task), "version": version, "state": state, "parent": parent, "has_open_wait": open}
 	}
 	none := pgtype.UUID{}
 	a, b, c := item(o.a, o.v1, o.todo, none, false), item(o.b, o.v2, o.blocked, none, true), item(o.c, o.v1, o.done, o.b, false)

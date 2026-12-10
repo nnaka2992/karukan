@@ -17,11 +17,30 @@ import (
 func (s *Service) Body(c *Changes) func(context.Context, pgx.Tx) (int, any, error) {
 	return func(ctx context.Context, tx pgx.Tx) (int, any, error) {
 		w, err := load(ctx, tx, c)
+		if err == nil {
+			err = w.current()
+		}
 		if err != nil {
 			return 0, nil, err
 		}
 		return s.decide(ctx, tx, w, s.apply(w.defs, w.project, c.rules()))
 	}
+}
+
+// current refuses the call (409) when an op's if_status is not its task's
+// latest status row: read under the task's lock, so no other call moves
+// the task until this one ends. It comes before the rules, which would
+// otherwise judge a state the client never read.
+func (w *work) current() error {
+	for i, o := range w.c.ops {
+		if o.ifStatus == nil {
+			continue
+		}
+		if latest := w.status[o.task.ID].Bytes; latest != *o.ifStatus {
+			return problem.StatusChanged(i, idText(o.task.ID), idText(*o.ifStatus), idText(latest))
+		}
+	}
+	return nil
 }
 
 // rules are c's ops as internal/rules applies them.

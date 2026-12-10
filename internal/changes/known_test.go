@@ -240,3 +240,44 @@ func wrongW4W5(defs rules.Definitions, res rules.Result, k rules.TaskKey) []rule
 	}
 	return out
 }
+
+// A transition or move_version with if_status applies while its task's
+// latest status row is that one; once another call has moved the task,
+// the same if_status is a 409, before the rules (a transition to pending
+// without a wait would break W5), and nothing is written.
+func TestIfStatusIsTheLatestStatusRow(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	sc := e.newScene(t)
+	ifStatus := func(o sop, s string) sop {
+		o.IfStatus = &s
+		return o
+	}
+	sc.do(mk("T", "v1", ""), mk("U", "v1", ""))
+	read := sc.status("T")
+	for _, c := range []struct {
+		ops  []sop
+		want string
+	}{
+		{[]sop{ifStatus(tr("T", "ip"), read)}, "200"},
+		{[]sop{ifStatus(tr("T", "pd"), read)}, "409 STATUS_CHANGED"},
+		{[]sop{ifStatus(mv("T", "v2", ""), read)}, "409 STATUS_CHANGED"},
+		// The nil UUID is no task's latest row.
+		{[]sop{ifStatus(tr("T", "pd"), "00000000-0000-0000-0000-000000000000")}, "409 STATUS_CHANGED"},
+		// A call that changes a dependency locks the whole project; the row is checked all the same.
+		{[]sop{dep("T", "U"), ifStatus(tr("T", "pd"), read)}, "409 STATUS_CHANGED"},
+		// A task that is not there is found first.
+		{[]sop{ifStatus(tr("T", "pd"), read), tr(fresh, "ip")}, "404 TASK_NOT_FOUND"},
+	} {
+		if got := sc.verdict(sc.do(c.ops...)); got != c.want {
+			t.Errorf("%s: %s, want %s", show(c.ops), got, c.want)
+		}
+	}
+	// The latest row moves the task to another version.
+	if got := sc.verdict(sc.do(ifStatus(mv("T", "v2", ""), sc.status("T")))); got != "200" {
+		t.Errorf("move_version from the latest row: %s", got)
+	}
+	if len(sc.mismatches) > 0 {
+		t.Errorf("the oracle and the rows: %q", sc.mismatches)
+	}
+}

@@ -61,6 +61,9 @@ func TestReadRefusesWhatTheRequestShows(t *testing.T) {
 		{"BAD_ID", 0, []Operation{mv(idA, someID, "x")}, nil},
 		{"MULTIPLE_STATE_OPS", 2, []Operation{tr(idA, someID), tr(idB, someID), mv(idA, someID, "")}, nil},
 		{"MULTIPLE_STATE_OPS", 2, []Operation{create, tr("t", someID), tr("t", someID)}, nil},
+		{"IF_STATUS_OF_NEW_TASK", 1, []Operation{create, {Op: str(transition), Task: str("t"), ToState: str(someID), IfStatus: str(someID)}}, nil},
+		{"BAD_ID", 0, []Operation{{Op: str(moveVersion), Task: str(idA), Version: str(someID), IfStatus: str("s1")}}, nil},
+		{"BAD_OPERATION", 0, []Operation{{Op: str(openWait), Task: str(idA), IfStatus: str(someID)}}, nil},
 		{"MISSING_FIELD", 0, []Operation{{Op: str(openWait)}}, nil},
 		{"MISSING_FIELD", 0, []Operation{{Op: str(closeWait), Task: str(idA)}}, nil},
 		{"BAD_ID", 0, []Operation{{Op: str(closeWait), Task: str(idA), Wait: str("w")}}, nil},
@@ -87,6 +90,22 @@ func TestReadRefusesWhatTheRequestShows(t *testing.T) {
 		if _, err := Read(rules.ID{}, Request{Operations: c.ops, Documents: c.docs}, 100); !refused(err, c.code, c.op) {
 			t.Errorf("Read(%s) = %v, want %s at op %d", show(c.ops), err, c.code, c.op)
 		}
+	}
+}
+
+// if_status is read as the status row's id, on a transition and on a
+// move_version, the nil UUID too; an op without it has none.
+func TestReadReadsIfStatus(t *testing.T) {
+	const nilUUID = "00000000-0000-0000-0000-000000000000"
+	ops := []Operation{tr(idA, someID), mv(idB, someID, ""), tr(fresh, someID)}
+	ops[0].IfStatus, ops[1].IfStatus = str(fresh), str(nilUUID)
+	c, err := Read(rules.ID{}, Request{Operations: ops}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ops[0].ifStatus == nil || idText(*c.ops[0].ifStatus) != fresh || c.ops[1].ifStatus == nil || idText(*c.ops[1].ifStatus) != nilUUID ||
+		c.ops[2].ifStatus != nil {
+		t.Fatalf("if_status read as %v, %v and %v", c.ops[0].ifStatus, c.ops[1].ifStatus, c.ops[2].ifStatus)
 	}
 }
 

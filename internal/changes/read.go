@@ -26,6 +26,7 @@ type Operation struct {
 	Parent    *string  `json:"parent"`
 	Version   *string  `json:"version"`
 	ToState   *string  `json:"to_state"`
+	IfStatus  *string  `json:"if_status"`
 	Wait      *string  `json:"wait"`
 	DependsOn *string  `json:"depends_on"`
 	Target    *Target  `json:"target"`
@@ -55,8 +56,8 @@ const (
 // members are the members each op takes besides op.
 var members = map[string][]string{
 	createTask:       {"ref", "version", "parent", "documents"},
-	transition:       {"task", "to_state", "documents"},
-	moveVersion:      {"task", "version", "to_state", "documents"},
+	transition:       {"task", "to_state", "if_status", "documents"},
+	moveVersion:      {"task", "version", "to_state", "if_status", "documents"},
 	openWait:         {"task", "documents"},
 	closeWait:        {"task", "wait", "documents"},
 	addDependency:    {"task", "depends_on", "documents"},
@@ -96,6 +97,10 @@ type op struct {
 	// version is a create_task's or a move_version's; toState a
 	// transition's or a move_version's (zero: none).
 	version, toState rules.ID
+	// ifStatus is a transition's or a move_version's if_status: the status
+	// row its task's latest must be (nil: none; the nil UUID is a row no
+	// task has).
+	ifStatus *rules.ID
 	// wait is a close_wait's.
 	wait rules.ID
 	// dependsOn is a dependency change's.
@@ -266,8 +271,8 @@ func (r *reader) op(i int, o Operation) (op, error) {
 func present(o Operation) []string {
 	var out []string
 	for name, set := range map[string]bool{"ref": o.Ref != nil, "task": o.Task != nil, "parent": o.Parent != nil,
-		"version": o.Version != nil, "to_state": o.ToState != nil, "wait": o.Wait != nil, "depends_on": o.DependsOn != nil,
-		"target": o.Target != nil} {
+		"version": o.Version != nil, "to_state": o.ToState != nil, "if_status": o.IfStatus != nil, "wait": o.Wait != nil,
+		"depends_on": o.DependsOn != nil, "target": o.Target != nil} {
 		if set {
 			out = append(out, name)
 		}
@@ -357,11 +362,24 @@ func (r *reader) stateOp(i int, o Operation, read *op) error {
 	if err == nil && (read.kind == transition || o.ToState != nil) {
 		read.toState, err = idOf(i, "to_state", o.ToState)
 	}
+	if err == nil && o.IfStatus != nil {
+		read.ifStatus, err = ifStatus(i, read.task, *o.IfStatus)
+	}
 	if err == nil && r.stated[read.task] {
 		err = invalid(i, "MULTIPLE_STATE_OPS", "an earlier op changes the state of task %s; a call has one transition or move_version per task", keyText(read.task))
 	}
 	r.stated[read.task] = true
 	return err
+}
+
+// ifStatus reads the if_status s of op i on task: the id of a status row of
+// a task that is there, not one the call creates.
+func ifStatus(i int, task rules.TaskKey, s string) (*rules.ID, error) {
+	if task.Ref != "" {
+		return nil, invalid(i, "IF_STATUS_OF_NEW_TASK", "if_status names a status row of a task that is there; %q is one the call creates", task.Ref)
+	}
+	row, err := idOf(i, "if_status", &s)
+	return &row, err
 }
 
 func (r *reader) dependencyChange(i int, o Operation, read *op) error {
