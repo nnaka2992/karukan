@@ -81,7 +81,7 @@ func run(log *slog.Logger) error {
 	defer stop()
 	server := &http.Server{
 		Addr:              ":" + strconv.Itoa(cfg.Port),
-		Handler:           mcp.Mount(api.New(pool, log, cfg.MaxOperations).Handler()),
+		Handler:           cfg.Handler(mcp.Mount(api.New(pool, log, cfg.MaxOperations).Handler())),
 		ReadHeaderTimeout: 10 * time.Second,
 		// The whole request, its body (at most api.MaxBody, a little more
 		// for an MCP request) included.

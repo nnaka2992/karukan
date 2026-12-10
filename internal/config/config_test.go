@@ -2,6 +2,9 @@ package config
 
 import (
 	"maps"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"testing"
 )
 
@@ -18,11 +21,15 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (Config{DatabaseURL: "postgres://db/karukan", Port: 8080, MaxOperations: 100}); cfg != want {
+	if want := (Config{DatabaseURL: "postgres://db/karukan", Port: 8080, MaxOperations: 100}); !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("Load = %+v, want %+v", cfg, want)
 	}
 	cfg, err = Load(env(map[string]string{"KARUKAN_DATABASE_URL": "postgres://db/karukan", "KARUKAN_PORT": "8080", "KARUKAN_MAX_OPERATIONS": "7"}))
 	if err != nil || cfg.MaxOperations != 7 {
+		t.Fatalf("Load = %+v, %v", cfg, err)
+	}
+	cfg, err = Load(env(map[string]string{"KARUKAN_DATABASE_URL": "postgres://db/karukan", "KARUKAN_PORT": "8080", "KARUKAN_ALLOWED_HOSTS": "karukan.example.com"}))
+	if err != nil || !cfg.AllowedHosts.Allows("karukan.example.com") || cfg.AllowedHosts.Allows("evil.example") {
 		t.Fatalf("Load = %+v, %v", cfg, err)
 	}
 }
@@ -57,7 +64,7 @@ func TestLoadReadsTheTLSFiles(t *testing.T) {
 			want = Config{}
 		}
 		cfg, err := Load(env(withBase(c.vars)))
-		if cfg != want || (err == nil) != (c.e == "") || (err != nil && err.Error() != c.e) {
+		if !reflect.DeepEqual(cfg, want) || (err == nil) != (c.e == "") || (err != nil && err.Error() != c.e) {
 			t.Errorf("Load(%v) = %+v, %v; want %+v, %q", c.vars, cfg, err, want, c.e)
 		}
 	}
@@ -85,6 +92,8 @@ func TestLoadNamesWhatIsMissing(t *testing.T) {
 		{map[string]string{"KARUKAN_DATABASE_URL": "postgres://db/karukan", "KARUKAN_PORT": "http"}, `KARUKAN_PORT: "http" is not a port (1 to 65535)`},
 		{map[string]string{"KARUKAN_DATABASE_URL": "postgres://db/karukan", "KARUKAN_PORT": "80", "KARUKAN_MAX_OPERATIONS": "0"},
 			`KARUKAN_MAX_OPERATIONS: "0" is not an operation limit (1 or more)`},
+		{map[string]string{"KARUKAN_DATABASE_URL": "postgres://db/karukan", "KARUKAN_PORT": "80", "KARUKAN_ALLOWED_HOSTS": "example.com:8080"},
+			`KARUKAN_ALLOWED_HOSTS: "example.com:8080" is not a host name: write a name without a scheme or a port, or .example.com for a domain and the names under it`},
 	} {
 		_, err := Load(env(c.vars))
 		if err == nil || err.Error() != c.want {
@@ -102,6 +111,27 @@ func TestParsePortBounds(t *testing.T) {
 	for _, raw := range []string{"0", "65536", "-1", "", "80a"} {
 		if _, err := ParsePort(raw); err == nil {
 			t.Errorf("ParsePort(%q) succeeded", raw)
+		}
+	}
+}
+
+// Over HTTP, the handler refuses a Host that is not allowed; over HTTPS, it
+// answers any.
+func TestTheHostIsCheckedOverHTTPOnly(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	for _, c := range []struct {
+		cfg  Config
+		want int
+	}{
+		{Config{}, http.StatusForbidden},
+		{Config{TLSCertFile: "c", TLSKeyFile: "k"}, http.StatusTeapot},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/wip", nil)
+		r.Host = "evil.example:8080"
+		w := httptest.NewRecorder()
+		c.cfg.Handler(ok).ServeHTTP(w, r)
+		if w.Code != c.want {
+			t.Errorf("%+v: %d, want %d", c.cfg, w.Code, c.want)
 		}
 	}
 }

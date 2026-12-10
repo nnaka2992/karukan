@@ -4,7 +4,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
+
+	"github.com/nnaka2992/karukan/internal/hosts"
 )
 
 // Config is what karukan runs with.
@@ -20,6 +23,9 @@ type Config struct {
 	// bundle that clients' certificates must be signed by, for mutual TLS;
 	// it needs the other two.
 	TLSCertFile, TLSKeyFile, TLSClientCAFile string
+	// AllowedHosts are the names, besides IP addresses and localhost, that
+	// a request's Host may name over HTTP. Over HTTPS, any.
+	AllowedHosts hosts.Allowed
 }
 
 // DefaultMaxOperations is MaxOperations when KARUKAN_MAX_OPERATIONS is not
@@ -54,7 +60,20 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err := checkTLS(cfg); err != nil {
 		return Config{}, err
 	}
+	raw, _ = lookup("KARUKAN_ALLOWED_HOSTS")
+	if cfg.AllowedHosts, err = hosts.Parse(raw); err != nil {
+		return Config{}, fmt.Errorf("KARUKAN_ALLOWED_HOSTS: %w", err)
+	}
 	return cfg, nil
+}
+
+// Handler is next behind the Host check over HTTP. Over HTTPS, a name that
+// DNS rebinding points at karukan fails the certificate (internal/hosts).
+func (c Config) Handler(next http.Handler) http.Handler {
+	if c.TLSCertFile != "" {
+		return next
+	}
+	return c.AllowedHosts.Handler(next)
 }
 
 // checkTLS checks that the TLS files go together: the certificate and the
