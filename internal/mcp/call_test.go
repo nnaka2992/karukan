@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 )
 
@@ -121,5 +122,26 @@ func TestAnAnswerThatIsNoneFailsTheCall(t *testing.T) {
 	c = caller{api: stub{"/wip": ok(`{"count": 2, "limit": 3}`)}}
 	if got, err := c.getGlobalWIP(t.Context(), noArgs{}); err != nil || got.Count != 2 || *got.Limit != 3 {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// A search without page_size, or with a null one, asks the API for a page
+// of searchPageSize records, and one with it for as many as it says.
+func TestASearchAsksForItsPageSize(t *testing.T) {
+	t.Parallel()
+	var sizes []string
+	c := caller{api: stub{"/projects/search": func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]json.RawMessage
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		sizes = append(sizes, string(body["page_size"]))
+		ok(`{"projects": []}`)(w, r)
+	}}}
+	for _, args := range []string{`{"kind": "projects"}`, `{"kind": "projects", "page_size": null}`, `{"kind": "projects", "page_size": 3}`} {
+		if _, err := c.search(t.Context(), json.RawMessage(args), searchOwn.resolved()); err != nil {
+			t.Fatalf("%s: %v", args, err)
+		}
+	}
+	if !slices.Equal(sizes, []string{"20", "20", "3"}) {
+		t.Fatalf("page sizes %v, want 20, 20 and 3", sizes)
 	}
 }

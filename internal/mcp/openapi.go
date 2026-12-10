@@ -48,6 +48,17 @@ func (o object) without(name string) object {
 	return slices.DeleteFunc(slices.Clone(o), func(m member) bool { return m.name == name })
 }
 
+// with is o with v the value of its member name.
+func (o object) with(name string, v any) object {
+	o = slices.Clone(o)
+	for i := range o {
+		if o[i].name == name {
+			o[i].value = v
+		}
+	}
+	return o
+}
+
 // MarshalJSON writes o's members in their order.
 func (o object) MarshalJSON() ([]byte, error) {
 	var b bytes.Buffer

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,8 +16,9 @@ import (
 // search finds records by their documents: it sends the API's search of
 // the kind of record, its body the arguments but kind and project_id. Its
 // input schema is the task search's body, from api/openapi.yaml, with
-// those two first; the API checks the body. A task's state is given with
-// its name, as the other tools give states.
+// those two first, and page_size's default searchPageSize; the API checks
+// the body. A task's state is given with its name, as the other tools give
+// states.
 
 const searchText = "Finds records by their documents, a page at a time, each with all its documents (matched: the document " +
 	"meets a condition of the query): a project's tasks (kind tasks, with project_id), the projects, or the workflows. " +
@@ -25,7 +27,11 @@ const searchText = "Finds records by their documents, a page at a time, each wit
 	"follows. A record meets a condition when one of its documents does; and, or and not combine them, and same_document makes one " +
 	"document meet all inside it. Without query, every record, oldest first unless sort orders them. Use it to find a task, project " +
 	"or workflow by its name or any other field, or to list a project's tasks in a state (state) or ready to start (ready). " +
-	"Ask for a few at a time (page_size): each record comes with all its documents."
+	"A page holds at most 20 records unless page_size says otherwise: each record comes with all its documents."
+
+// searchPageSize is the page size of a search that gives none: fewer than
+// the API's 100, since each record brings all its documents.
+const searchPageSize = 20
 
 // searchKinds are the kinds of record search finds, and their routes.
 var searchKinds = map[string]string{"tasks": "/projects/{project}/tasks/search", "projects": "/projects/search", "workflows": "/workflows/search"}
@@ -44,6 +50,9 @@ func searchTool() tool {
 
 func searchToolOf(s spec) (tool, error) {
 	body, err := s.requestBody(searchKinds["tasks"])
+	if err == nil {
+		body, err = withDefault(body, "page_size", json.Number(strconv.Itoa(searchPageSize)))
+	}
 	var input []byte
 	if err == nil {
 		input, err = inputSchema(body, searchOwn)
@@ -68,6 +77,19 @@ func searchToolOf(s spec) (tool, error) {
 	}, nil
 }
 
+// withDefault is the object schema body with v the default of its member
+// name, which has one.
+func withDefault(body object, name string, v any) (object, error) {
+	properties, _ := body.get("properties")
+	members, _ := properties.(object)
+	member, _ := members.get(name)
+	schema, _ := member.(object)
+	if _, has := schema.get("default"); !has {
+		return nil, fmt.Errorf("the body has no member %s with a default", name)
+	}
+	return body.with("properties", members.with(name, schema.with("default", v))), nil
+}
+
 // errSearchProject is the error of a search with project_id where it
 // does not take one, or without it where it does.
 var errSearchProject = errors.New("project_id goes with kind tasks, and only with it")
@@ -80,15 +102,7 @@ func (c caller) search(ctx context.Context, raw json.RawMessage, own *jsonschema
 	}
 	var members map[string]json.RawMessage
 	err := json.Unmarshal(raw, &members)
-	values := map[string]any{}
-	for _, name := range []string{"kind", "project_id"} {
-		if value, ok := members[name]; ok {
-			var v any
-			_ = json.Unmarshal(value, &v) // a member of a JSON object: never fails
-			values[name] = v
-			delete(members, name)
-		}
-	}
+	values := takeOwn(members)
 	if err == nil {
 		err = own.Validate(values)
 	}
@@ -100,6 +114,10 @@ func (c caller) search(ctx context.Context, raw json.RawMessage, own *jsonschema
 	if given != (kind == "tasks") {
 		return nil, errSearchProject
 	}
+	// A null page_size is none, as the API reads it.
+	if size, sized := members["page_size"]; !sized || string(size) == "null" {
+		members["page_size"] = mustJSON(searchPageSize)
+	}
 	path := searchKinds[kind]
 	if given {
 		path = apiPath("projects", project, "tasks", "search")
@@ -109,6 +127,21 @@ func (c caller) search(ctx context.Context, raw json.RawMessage, own *jsonschema
 		return answer, err
 	}
 	return c.nameStates(ctx, answer)
+}
+
+// takeOwn takes search's own arguments (kind, project_id) out of members,
+// and is their values.
+func takeOwn(members map[string]json.RawMessage) map[string]any {
+	values := map[string]any{}
+	for _, name := range []string{"kind", "project_id"} {
+		if value, ok := members[name]; ok {
+			var v any
+			_ = json.Unmarshal(value, &v) // a member of a JSON object: never fails
+			values[name] = v
+			delete(members, name)
+		}
+	}
+	return values
 }
 
 // nameStates is a task search's answer with each task's state named.
