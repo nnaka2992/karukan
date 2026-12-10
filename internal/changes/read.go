@@ -98,8 +98,9 @@ type op struct {
 	// transition's or a move_version's (zero: none).
 	version, toState rules.ID
 	// ifStatus is a transition's or a move_version's if_status: the status
-	// row its task's latest must be (zero: none).
-	ifStatus rules.ID
+	// row its task's latest must be (nil: none; the nil UUID is a row no
+	// task has).
+	ifStatus *rules.ID
 	// wait is a close_wait's.
 	wait rules.ID
 	// dependsOn is a dependency change's.
@@ -373,11 +374,12 @@ func (r *reader) stateOp(i int, o Operation, read *op) error {
 
 // ifStatus reads the if_status s of op i on task: the id of a status row of
 // a task that is there, not one the call creates.
-func ifStatus(i int, task rules.TaskKey, s string) (rules.ID, error) {
+func ifStatus(i int, task rules.TaskKey, s string) (*rules.ID, error) {
 	if task.Ref != "" {
-		return rules.ID{}, invalid(i, "IF_STATUS_OF_NEW_TASK", "if_status names a status row of a task that is there; %q is one the call creates", task.Ref)
+		return nil, invalid(i, "IF_STATUS_OF_NEW_TASK", "if_status names a status row of a task that is there; %q is one the call creates", task.Ref)
 	}
-	return idOf(i, "if_status", &s)
+	row, err := idOf(i, "if_status", &s)
+	return &row, err
 }
 
 func (r *reader) dependencyChange(i int, o Operation, read *op) error {

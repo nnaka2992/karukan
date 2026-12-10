@@ -1014,8 +1014,10 @@ components:
         task: {$ref: "#/components/schemas/TaskKey"}
         to_state: {$ref: "#/components/schemas/Id"}
         if_status:
-          $ref: "#/components/schemas/Id"
-          description: "Applies the operation only while this is the task's latest status row: the `status` of a task as a read, a search or a change gave it. Otherwise karukan refuses the request (409, STATUS_CHANGED), so a client that read the task before another call changed it does not overwrite that change. Not for a task the request creates (IF_STATUS_OF_NEW_TASK)."
+          anyOf:
+            - {$ref: "#/components/schemas/Id"}
+            - {type: "null"}
+          description: "Applies the operation only while this is the task's latest status row: the `status` of a task as a read, a search or a change gave it. Otherwise karukan refuses the request (409, STATUS_CHANGED), so a client that read the task before another call moved it (a transition or a move_version) does not overwrite that move. Waits, dependencies and documents add no status row. Not for a task the request creates (IF_STATUS_OF_NEW_TASK)."
         documents:
           anyOf:
             - {$ref: "#/components/schemas/OperationDocuments"}
@@ -1034,8 +1036,10 @@ components:
             - {$ref: "#/components/schemas/Id"}
             - {type: "null"}
         if_status:
-          $ref: "#/components/schemas/Id"
-          description: "Applies the operation only while this is the task's latest status row: the `status` of a task as a read, a search or a change gave it. Otherwise karukan refuses the request (409, STATUS_CHANGED), so a client that read the task before another call changed it does not overwrite that change. Not for a task the request creates (IF_STATUS_OF_NEW_TASK)."
+          anyOf:
+            - {$ref: "#/components/schemas/Id"}
+            - {type: "null"}
+          description: "Applies the operation only while this is the task's latest status row: the `status` of a task as a read, a search or a change gave it. Otherwise karukan refuses the request (409, STATUS_CHANGED), so a client that read the task before another call moved it (a transition or a move_version) does not overwrite that move. Waits, dependencies and documents add no status row. Not for a task the request creates (IF_STATUS_OF_NEW_TASK)."
         documents:
           anyOf:
             - {$ref: "#/components/schemas/OperationDocuments"}
@@ -1651,14 +1655,14 @@ components:
       type: object
       properties:
         type: {const: /problems/status-changed}
-        title: {const: The task changed since it was read}
+        title: {const: "The task's status changed since it was read"}
         status: {const: 409}
         detail: {type: string}
         code: {const: STATUS_CHANGED}
         op: {type: integer, minimum: 0}
       required: [type, title, status, detail, code, op]
       additionalProperties: false
-      description: "An operation's `if_status` is not its task's latest status row: another call changed the task since the client read it. Nothing was written. Read the task again, and decide again."
+      description: "An operation's `if_status` is not its task's latest status row: another call moved the task (a transition or a move_version) since the client read it. Nothing was written. Read the task again, and decide again."
     SearchTooSlow:
       type: object
       properties:
@@ -1852,7 +1856,7 @@ components:
               - {$ref: "#/components/schemas/RuleViolation"}
               - {$ref: "#/components/schemas/KeyReused"}
     StatusChanged:
-      description: A task changed since the client read it.
+      description: A task's status changed since the client read it.
       content:
         "application/problem+json":
           schema: {$ref: "#/components/schemas/StatusChanged"}

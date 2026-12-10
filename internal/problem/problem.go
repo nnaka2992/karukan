@@ -80,7 +80,7 @@ const (
 	titleRules            = "The call breaks the rules; nothing was written"
 	titleUnavailable      = "The service is unavailable for now"
 	titleSearchTooSlow    = "The search took too long"
-	titleStatusChanged    = "The task changed since it was read"
+	titleStatusChanged    = "The task's status changed since it was read"
 	titleInternal         = "Internal error"
 )
 
@@ -126,8 +126,8 @@ func SearchTooSlow(limit time.Duration) *Problem {
 }
 
 // StatusChanged is the 409 for op op, whose if_status (status) is not its
-// task's latest status row (latest): another call changed the task since
-// the client read it.
+// task's latest status row (latest): another call moved the task (a
+// transition or a move_version) since the client read it.
 func StatusChanged(op int, task, status, latest string) *Problem {
 	return &Problem{Type: "/problems/status-changed", Title: titleStatusChanged, Status: 409, Code: "STATUS_CHANGED", Op: &op,
 		Detail: fmt.Sprintf("op %d: the latest status row of task %s is %s, not %s; nothing was written, read the task again", op, task, latest, status)}

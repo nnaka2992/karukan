@@ -33,11 +33,11 @@ func (s *Service) Body(c *Changes) func(context.Context, pgx.Tx) (int, any, erro
 // otherwise judge a state the client never read.
 func (w *work) current() error {
 	for i, o := range w.c.ops {
-		if o.ifStatus == (rules.ID{}) {
+		if o.ifStatus == nil {
 			continue
 		}
-		if latest := w.status[o.task.ID].Bytes; latest != o.ifStatus {
-			return problem.StatusChanged(i, idText(o.task.ID), idText(o.ifStatus), idText(latest))
+		if latest := w.status[o.task.ID].Bytes; latest != *o.ifStatus {
+			return problem.StatusChanged(i, idText(o.task.ID), idText(*o.ifStatus), idText(latest))
 		}
 	}
 	return nil

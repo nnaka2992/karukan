@@ -94,16 +94,18 @@ func TestReadRefusesWhatTheRequestShows(t *testing.T) {
 }
 
 // if_status is read as the status row's id, on a transition and on a
-// move_version.
+// move_version, the nil UUID too; an op without it has none.
 func TestReadReadsIfStatus(t *testing.T) {
-	ops := []Operation{tr(idA, someID), mv(idB, someID, "")}
-	ops[0].IfStatus, ops[1].IfStatus = str(fresh), str(idA)
+	const nilUUID = "00000000-0000-0000-0000-000000000000"
+	ops := []Operation{tr(idA, someID), mv(idB, someID, ""), tr(fresh, someID)}
+	ops[0].IfStatus, ops[1].IfStatus = str(fresh), str(nilUUID)
 	c, err := Read(rules.ID{}, Request{Operations: ops}, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if idText(c.ops[0].ifStatus) != fresh || idText(c.ops[1].ifStatus) != idA {
-		t.Fatalf("if_status read as %s and %s", idText(c.ops[0].ifStatus), idText(c.ops[1].ifStatus))
+	if c.ops[0].ifStatus == nil || idText(*c.ops[0].ifStatus) != fresh || c.ops[1].ifStatus == nil || idText(*c.ops[1].ifStatus) != nilUUID ||
+		c.ops[2].ifStatus != nil {
+		t.Fatalf("if_status read as %v, %v and %v", c.ops[0].ifStatus, c.ops[1].ifStatus, c.ops[2].ifStatus)
 	}
 }
 

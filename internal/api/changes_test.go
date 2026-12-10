@@ -224,3 +224,15 @@ func TestIfStatusNamesAnExistingTasksRow(t *testing.T) {
 		e.post(t, f.path(), newKey(), body).refused(t, 400, "invalid-request", code)
 	}
 }
+
+// A null if_status is none, as the other optional members' null is.
+func TestANullIfStatusIsNone(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := e.changeFixture(t)
+	r := e.post(t, f.path(), newKey(), `{"operations": [{"op": "create_task", "ref": "t1", "version": "`+f.version+`"},
+		{"op": "transition", "task": "t1", "to_state": "`+f.states["doing"]+`", "if_status": null}]}`)
+	if r.status != 200 {
+		t.Fatalf("POST = %d %s", r.status, r.body)
+	}
+}
