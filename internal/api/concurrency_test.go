@@ -33,16 +33,25 @@ func (e *env) raceTwo(t *testing.T, path string, keys, bodies [2]string, event s
 	first := e.newServer(e.pool)
 	first.runner.Hold = func(context.Context) { close(held); <-release }
 	ra, rb := make(chan result, 1), make(chan result, 1)
-	go func() { ra <- post(t, first, path, keys[0], bodies[0]) }()
+	go deliver(ra, func() result { return post(t, first, path, keys[0], bodies[0]) })
 	select {
 	case <-held:
 	case r := <-ra:
 		t.Fatalf("the first request ended without holding: %v", r)
 	}
-	go func() { rb <- post(t, e.server, path, keys[1], bodies[1]) }()
+	go deliver(rb, func() result { return post(t, e.server, path, keys[1], bodies[1]) })
 	e.waiting(t, event, rb)
 	once.Do(func() { close(release) })
 	return <-ra, <-rb
+}
+
+// deliver sends what post answers to out, or a zero result when post fails
+// the test (t.Fatalf ends this goroutine, running its defers): the test
+// waiting for it fails then, and does not wait forever.
+func deliver(out chan<- result, post func() result) {
+	var r result
+	defer func() { out <- r }()
+	r = post()
 }
 
 // waiting waits until a session of e's database waits for a lock of kind
