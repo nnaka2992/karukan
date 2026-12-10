@@ -63,7 +63,7 @@ Several instances can share one database.
 karukan has no accounts, so any client that can connect can read and change every record. Limit who can connect in one of these ways:
 
 - Require client certificates with `KARUKAN_TLS_CLIENT_CA_FILE`, as [TLS](configuration.md#tls) describes. karukan checks no CRL and no OCSP, so to revoke a certificate, remove its CA from the file.
-- Run karukan on a network that only trusted clients can reach, or behind a proxy that authenticates clients.
+- Run karukan on a network that only trusted clients can reach, or behind a proxy that authenticates clients. Over HTTP, also list the names that clients use in `KARUKAN_ALLOWED_HOSTS`, as [Configuration](configuration.md) describes.
 
 ## Run on CloudNativePG
 

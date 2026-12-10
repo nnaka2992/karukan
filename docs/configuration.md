@@ -10,6 +10,7 @@ karukan reads its settings from environment variables only. A variable set to an
 | `KARUKAN_TLS_CERT_FILE` | No | The certificate chain of the server, in PEM. With `KARUKAN_TLS_KEY_FILE`, karukan serves HTTPS instead of HTTP. |
 | `KARUKAN_TLS_KEY_FILE` | No | The private key of the certificate, in PEM. Set both files or neither. |
 | `KARUKAN_TLS_CLIENT_CA_FILE` | No | CA certificates, in PEM. Every client then needs a certificate that one of them signed. It needs the two files above. |
+| `KARUKAN_ALLOWED_HOSTS` | No | Over HTTP, the host names that clients use, separated by commas. A leading dot also allows the names under it, as in `.svc.cluster.local`. karukan answers `403` in plain text to a `Host` that is none of these, an IP address, or `localhost`, so a web page cannot reach it through DNS rebinding. Over HTTPS, any `Host` works. |
 
 When a setting is missing or invalid, or a TLS file cannot be loaded, karukan exits with status 1 and logs the reason.
 
@@ -21,9 +22,7 @@ When a setting is missing or invalid, or a TLS file cannot be loaded, karukan ex
 postgres://karukan:secret@db.example.com:5432/karukan?sslmode=verify-full
 ```
 
-Use a role that is a member of `karukan_service` and owns nothing, as in [Create the roles](deployment.md#create-the-roles). The [parameters of pgxpool](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool#ParseConfig) tune the pool. For example, `pool_max_conns` sets the most connections, by default the greater of 4 and the number of CPUs.
-
-karukan starts without PostgreSQL, and answers `503` until it can connect. It has no health-check endpoint.
+Use a role that is a member of `karukan_service` and owns nothing, as in [Create the roles](deployment.md#create-the-roles). The [parameters of pgxpool](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool#ParseConfig) tune the pool. For example, `pool_max_conns` sets the most connections, by default the greater of 4 and the number of CPUs. karukan starts without PostgreSQL, and answers `503` until it can connect. It has no health-check endpoint.
 
 ## TLS
 
