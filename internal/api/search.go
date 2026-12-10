@@ -60,13 +60,18 @@ type searchKind struct {
 	columns []string
 }
 
+// taskFrom is the task search's records: each task with its latest status
+// row (c), its parent and an open wait. A constant: Go's coverage has no
+// block for a variable's initialiser, so its mutants could not run.
+const taskFrom = "tasks AS t CROSS JOIN LATERAL (SELECT s.version_id, s.state_id FROM task_status AS s WHERE s.task_id = t.id ORDER BY s.id DESC LIMIT 1) AS c " +
+	"LEFT JOIN task_parents AS tp ON tp.task_id = t.id " +
+	"LEFT JOIN LATERAL (SELECT w.id FROM waits AS w WHERE w.task_id = t.id AND NOT EXISTS (SELECT FROM wait_closes AS x WHERE x.wait_id = w.id) LIMIT 1) AS ow ON true"
+
 var (
 	taskSearch = searchKind{
-		name:   "tasks",
-		target: search.Target{Link: "task_documents", Column: "task_id"},
-		from: "tasks AS t CROSS JOIN LATERAL (SELECT s.version_id, s.state_id FROM task_status AS s WHERE s.task_id = t.id ORDER BY s.id DESC LIMIT 1) AS c " +
-			"LEFT JOIN task_parents AS tp ON tp.task_id = t.id " +
-			"LEFT JOIN LATERAL (SELECT w.id FROM waits AS w WHERE w.task_id = t.id AND NOT EXISTS (SELECT FROM wait_closes AS x WHERE x.wait_id = w.id) LIMIT 1) AS ow ON true",
+		name:    "tasks",
+		target:  search.Target{Link: "task_documents", Column: "task_id"},
+		from:    taskFrom,
 		columns: []string{"t.id", "t.workflow_id", "c.version_id", "c.state_id", "tp.parent_id", "ow.id IS NOT NULL"},
 	}
 	projectSearch = searchKind{
