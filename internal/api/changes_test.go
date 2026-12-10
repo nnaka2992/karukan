@@ -155,3 +155,72 @@ func TestAChangeWhoseKeyCannotBeStoredIsAnInternalError(t *testing.T) {
 		t.Fatalf("tasks %d; logged %s", e.rows(t, "tasks"), e.logged)
 	}
 }
+
+// ifStatusFixture is a task of f in doing whose status row a client read
+// (read), which another client then moved to waiting and back to doing,
+// so that its latest status row is another (latest) in the same state.
+func (e *env) ifStatusFixture(t *testing.T, f changeFixture) (task, read, latest string) {
+	t.Helper()
+	results := func(ops string) []any {
+		r := e.post(t, f.path(), newKey(), `{"operations": [`+ops+`]}`)
+		if r.status != 200 {
+			t.Fatalf("%s: %d %s", ops, r.status, r.body)
+		}
+		return r.decode(t)["results"].([]any)
+	}
+	result := func(r []any, i int, field string) string { return r[i].(map[string]any)[field].(string) }
+	task = result(results(`{"op": "create_task", "ref": "t1", "version": "`+f.version+`"}`), 0, "task")
+	read = result(results(`{"op": "transition", "task": "`+task+`", "to_state": "`+f.states["doing"]+`"}`), 0, "status")
+	wait := result(results(`{"op": "open_wait", "task": "`+task+`"}, {"op": "transition", "task": "`+task+`", "to_state": "`+f.states["waiting"]+`"}`), 0, "wait")
+	latest = result(results(`{"op": "close_wait", "task": "`+task+`", "wait": "`+wait+`"}, {"op": "transition", "task": "`+task+`", "to_state": "`+f.states["doing"]+`"}`), 1, "status")
+	return task, read, latest
+}
+
+// A transition or move_version with if_status applies only while its
+// task's latest status row is that one. A client that read the task before
+// another changed it gets a 409 before any rule is checked, even when the
+// task is back in the state it read, and nothing is written. The latest
+// row applies, and the same request again gets the stored answer.
+func TestAStaleIfStatusIsA409(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := e.changeFixture(t)
+	task, read, latest := e.ifStatusFixture(t, f)
+	before, statuses, waits := e.written(t), e.rows(t, "task_status"), e.rows(t, "waits")
+	for _, op := range []string{`"op": "transition", "to_state": "` + f.states["done"] + `"`, `"op": "move_version", "version": "` + f.version + `"`} {
+		r := e.post(t, f.path(), newKey(), `{"operations": [{"op": "open_wait", "task": "`+task+`"}, {`+op+`, "task": "`+task+`", "if_status": "`+read+`"}]}`)
+		r.refused(t, 409, "status-changed", "STATUS_CHANGED")
+		if p := r.decode(t); p["op"] != 1.0 || !strings.Contains(p["detail"].(string), latest) {
+			t.Fatalf("answered %s", r.body)
+		}
+	}
+	e.unchanged(t, before)
+	if e.rows(t, "task_status") != statuses || e.rows(t, "waits") != waits {
+		t.Fatal("a refused call wrote a status row or a wait")
+	}
+	body := `{"operations": [{"op": "transition", "task": "` + task + `", "to_state": "` + f.states["done"] + `", "if_status": "` + latest + `"}]}`
+	key := newKey()
+	r := e.post(t, f.path(), key, body)
+	if r.status != 200 {
+		t.Fatalf("with the latest row: %d %s", r.status, r.body)
+	}
+	if again := e.post(t, f.path(), key, body); again != r {
+		t.Fatalf("again = %v, want %v", again, r)
+	}
+}
+
+// if_status names a status row of a task that is there: not one of a task
+// the call creates, and a UUID.
+func TestIfStatusNamesAnExistingTasksRow(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := e.changeFixture(t)
+	task, read, _ := e.ifStatusFixture(t, f)
+	for body, code := range map[string]string{
+		`{"operations": [{"op": "create_task", "ref": "t1", "version": "` + f.version + `"}, {"op": "transition", "task": "t1", "to_state": "` + f.states["doing"] + `", "if_status": "` + read + `"}]}`: "IF_STATUS_OF_NEW_TASK",
+		`{"operations": [{"op": "transition", "task": "` + task + `", "to_state": "` + f.states["done"] + `", "if_status": "s1"}]}`:                                                                      "BAD_ID",
+		`{"operations": [{"op": "open_wait", "task": "` + task + `", "if_status": "` + read + `"}]}`:                                                                                                     "BAD_OPERATION",
+	} {
+		e.post(t, f.path(), newKey(), body).refused(t, 400, "invalid-request", code)
+	}
+}

@@ -22,6 +22,7 @@ import (
 type taskItemView struct {
 	ID          pgtype.UUID `json:"id"`
 	WorkflowID  pgtype.UUID `json:"workflow"`
+	StatusID    pgtype.UUID `json:"status"`
 	VersionID   pgtype.UUID `json:"version"`
 	StateID     pgtype.UUID `json:"state"`
 	ParentID    pgtype.UUID `json:"parent"`

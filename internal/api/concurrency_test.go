@@ -19,20 +19,27 @@ import (
 // a lock of kind event.
 func (e *env) race(t *testing.T, path, body, event string) (result, result) {
 	t.Helper()
+	key := newKey()
+	return e.raceTwo(t, path, [2]string{key, key}, [2]string{body, body}, event)
+}
+
+// raceTwo sends two requests, keys[i] with bodies[i], the second while the
+// first holds its transaction open, as race does.
+func (e *env) raceTwo(t *testing.T, path string, keys, bodies [2]string, event string) (result, result) {
+	t.Helper()
 	held, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	t.Cleanup(func() { once.Do(func() { close(release) }) })
 	first := e.newServer(e.pool)
 	first.runner.Hold = func(context.Context) { close(held); <-release }
-	key := newKey()
 	ra, rb := make(chan result, 1), make(chan result, 1)
-	go func() { ra <- post(t, first, path, key, body) }()
+	go func() { ra <- post(t, first, path, keys[0], bodies[0]) }()
 	select {
 	case <-held:
 	case r := <-ra:
 		t.Fatalf("the first request ended without holding: %v", r)
 	}
-	go func() { rb <- post(t, e.server, path, key, body) }()
+	go func() { rb <- post(t, e.server, path, keys[1], bodies[1]) }()
 	e.waiting(t, event, rb)
 	once.Do(func() { close(release) })
 	return <-ra, <-rb
@@ -96,5 +103,29 @@ func TestTwoIdenticalWIPLimitsAtOnceAreOne(t *testing.T) {
 			t.Fatalf("POST %s = %v and %v", c.path, a, b)
 		}
 		e.unchanged(t, c.written)
+	}
+}
+
+// Two clients that read one status row move the task at once: the second
+// waits for the task's lock, then finds the row it read no longer the
+// latest (409), and only the first's status row is written.
+func TestTwoMovesFromOneReadAreOneAndA409(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	f := e.changeFixture(t)
+	task, _, latest := e.ifStatusFixture(t, f)
+	move := func(state string) string {
+		return `{"operations": [{"op": "transition", "task": "` + task + `", "to_state": "` + f.states[state] + `", "if_status": "` + latest + `"}]}`
+	}
+	before, statuses := e.written(t), e.rows(t, "task_status")
+	a, b := e.raceTwo(t, f.path(), [2]string{newKey(), newKey()}, [2]string{move("done"), move("done")}, "advisory")
+	if a.status != 200 {
+		t.Fatalf("the first: %v", a)
+	}
+	b.refused(t, 409, "status-changed", "STATUS_CHANGED")
+	before["requests"]++
+	e.unchanged(t, before)
+	if n := e.rows(t, "task_status"); n != statuses+1 {
+		t.Fatalf("%d status rows, want %d", n, statuses+1)
 	}
 }

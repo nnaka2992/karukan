@@ -240,3 +240,34 @@ func wrongW4W5(defs rules.Definitions, res rules.Result, k rules.TaskKey) []rule
 	}
 	return out
 }
+
+// A transition or move_version with if_status applies while its task's
+// latest status row is that one; once another call has moved the task,
+// the same if_status is a 409, before the rules (a transition to pending
+// without a wait would break W5), and nothing is written.
+func TestIfStatusIsTheLatestStatusRow(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	sc := e.newScene(t)
+	ifStatus := func(o sop, s string) sop {
+		o.IfStatus = &s
+		return o
+	}
+	sc.do(mk("T", "v1", ""))
+	read := sc.status("T")
+	for _, c := range []struct {
+		op   sop
+		want string
+	}{
+		{ifStatus(tr("T", "ip"), read), "200"},
+		{ifStatus(tr("T", "pd"), read), "409 STATUS_CHANGED"},
+		{ifStatus(mv("T", "v2", ""), read), "409 STATUS_CHANGED"},
+	} {
+		if got := sc.verdict(sc.do(c.op)); got != c.want {
+			t.Errorf("%s: %s, want %s", show(c.op), got, c.want)
+		}
+	}
+	if len(sc.mismatches) > 0 {
+		t.Errorf("the oracle and the rows: %q", sc.mismatches)
+	}
+}
