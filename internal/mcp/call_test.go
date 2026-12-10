@@ -125,8 +125,8 @@ func TestAnAnswerThatIsNoneFailsTheCall(t *testing.T) {
 	}
 }
 
-// A search without page_size asks the API for a page of searchPageSize
-// records, and one with it for as many as it says.
+// A search without page_size, or with a null one, asks the API for a page
+// of searchPageSize records, and one with it for as many as it says.
 func TestASearchAsksForItsPageSize(t *testing.T) {
 	t.Parallel()
 	var sizes []string
@@ -136,12 +136,12 @@ func TestASearchAsksForItsPageSize(t *testing.T) {
 		sizes = append(sizes, string(body["page_size"]))
 		ok(`{"projects": []}`)(w, r)
 	}}}
-	for _, args := range []string{`{"kind": "projects"}`, `{"kind": "projects", "page_size": 3}`} {
+	for _, args := range []string{`{"kind": "projects"}`, `{"kind": "projects", "page_size": null}`, `{"kind": "projects", "page_size": 3}`} {
 		if _, err := c.search(t.Context(), json.RawMessage(args), searchOwn.resolved()); err != nil {
 			t.Fatalf("%s: %v", args, err)
 		}
 	}
-	if !slices.Equal(sizes, []string{"20", "3"}) {
-		t.Fatalf("page sizes %v, want 20 and 3", sizes)
+	if !slices.Equal(sizes, []string{"20", "20", "3"}) {
+		t.Fatalf("page sizes %v, want 20, 20 and 3", sizes)
 	}
 }

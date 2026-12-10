@@ -114,7 +114,8 @@ func (c caller) search(ctx context.Context, raw json.RawMessage, own *jsonschema
 	if given != (kind == "tasks") {
 		return nil, errSearchProject
 	}
-	if _, sized := members["page_size"]; !sized {
+	// A null page_size is none, as the API reads it.
+	if size, sized := members["page_size"]; !sized || string(size) == "null" {
 		members["page_size"] = mustJSON(searchPageSize)
 	}
 	path := searchKinds[kind]

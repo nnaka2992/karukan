@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -448,5 +449,8 @@ func TestTheSearchPagesTwentyByDefault(t *testing.T) {
 	want["default"] = got["default"]
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("page_size is %v, want %v", got, want)
+	}
+	if !strings.Contains(searchText, " at most "+strconv.Itoa(searchPageSize)+" records ") {
+		t.Fatalf("the tool's text does not give the page size %d", searchPageSize)
 	}
 }
