@@ -261,6 +261,14 @@ func TestSearchNeedsItsSchemaAndItsKind(t *testing.T) {
 	if _, err := searchToolOf(specOf(t, `{}`)); err == nil || !strings.HasPrefix(err.Error(), "search: api/openapi.yaml has no paths > /projects/{project}/tasks/search") {
 		t.Fatalf("a document without the search: %v", err)
 	}
+	noDefault := `{requestBody: {content: {application/json: {schema: {type: object, properties: {page_size: {type: integer}}}}}}}`
+	s, err := readSpec([]byte("paths:\n  /projects/{project}/tasks/search:\n    post: " + noDefault + "\ncomponents: {schemas: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := searchToolOf(s); err == nil || err.Error() != "search: the body has no member page_size with a default" {
+		t.Fatalf("a page_size without a default: %v", err)
+	}
 	if _, err := (caller{}).search(t.Context(), nil, searchOwn.resolved()); err == nil || !strings.Contains(err.Error(), `validating "arguments"`) {
 		t.Fatalf("no arguments: %v", err)
 	}

@@ -433,3 +433,20 @@ func propertyOrder(t *testing.T, raw []byte) []string {
 	}
 	return names
 }
+
+// The search tool's page_size is the API's SearchPageSize but its default,
+// which is searchPageSize.
+func TestTheSearchPagesTwentyByDefault(t *testing.T) {
+	t.Parallel()
+	d := readDocument(t)
+	input := asJSON(t, listTools(t, connect(t, newStubServer(t), nil))["search"].InputSchema).(map[string]any)
+	got := input["properties"].(map[string]any)["page_size"].(map[string]any)
+	want := asJSON(t, d.expand(d.schemas["SearchPageSize"])).(map[string]any)
+	if got["default"] != float64(searchPageSize) || want["default"] == float64(searchPageSize) {
+		t.Fatalf("page_size's default is %v, the API's %v", got["default"], want["default"])
+	}
+	want["default"] = got["default"]
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("page_size is %v, want %v", got, want)
+	}
+}
