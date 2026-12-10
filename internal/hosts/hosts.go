@@ -5,10 +5,13 @@
 // carries no Origin header. A Host check is what tells it apart, as Vite's
 // server.allowedHosts and Rails' config.hosts do.
 //
-// An IP address, localhost, and a name under .localhost are always allowed:
-// DNS rebinding needs a name that the attacker's DNS answers, and browsers
-// resolve localhost themselves. Over HTTPS the check is not needed: the
-// rebound name does not match karukan's certificate.
+// An IP address, localhost, a name under .localhost, and no Host at all
+// (HTTP/1.0; browsers always send one) are always allowed: DNS rebinding
+// needs a name that the attacker's DNS answers, and browsers resolve
+// localhost themselves. Over HTTPS the check is not needed: the rebound
+// name does not match karukan's certificate, unless the certificate also
+// covers names that others control, such as a wildcard over a shared
+// domain.
 package hosts
 
 import (
@@ -66,9 +69,12 @@ func validName(s string) bool {
 }
 
 // Allows says whether a request whose Host header is host may be answered:
-// its name, without the port, case, or a final dot, is an IP address,
-// localhost, a name under .localhost, or a name a allows.
+// it is empty, or its name, without the port, case, or a final dot, is an
+// IP address, localhost, a name under .localhost, or a name a allows.
 func (a Allowed) Allows(host string) bool {
+	if host == "" {
+		return true
+	}
 	name := host
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		name = h

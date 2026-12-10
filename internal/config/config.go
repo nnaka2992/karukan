@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 
 	"github.com/nnaka2992/karukan/internal/hosts"
@@ -64,6 +65,15 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("KARUKAN_ALLOWED_HOSTS: %w", err)
 	}
 	return cfg, nil
+}
+
+// Handler is next behind the Host check over HTTP. Over HTTPS, a name that
+// DNS rebinding points at karukan fails the certificate (internal/hosts).
+func (c Config) Handler(next http.Handler) http.Handler {
+	if c.TLSCertFile != "" {
+		return next
+	}
+	return c.AllowedHosts.Handler(next)
 }
 
 // checkTLS checks that the TLS files go together: the certificate and the

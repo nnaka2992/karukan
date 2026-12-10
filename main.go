@@ -79,15 +79,9 @@ func run(log *slog.Logger) error {
 	// Kubernetes stops a Pod with SIGTERM.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	handler := mcp.Mount(api.New(pool, log, cfg.MaxOperations).Handler())
-	if cfg.TLSCertFile == "" {
-		// Over HTTP, a web page that DNS rebinding pointed at karukan could
-		// call it; over HTTPS, its name fails the certificate.
-		handler = cfg.AllowedHosts.Handler(handler)
-	}
 	server := &http.Server{
 		Addr:              ":" + strconv.Itoa(cfg.Port),
-		Handler:           handler,
+		Handler:           cfg.Handler(mcp.Mount(api.New(pool, log, cfg.MaxOperations).Handler())),
 		ReadHeaderTimeout: 10 * time.Second,
 		// The whole request, its body (at most api.MaxBody, a little more
 		// for an MCP request) included.

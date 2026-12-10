@@ -2,6 +2,8 @@ package config
 
 import (
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 )
@@ -109,6 +111,27 @@ func TestParsePortBounds(t *testing.T) {
 	for _, raw := range []string{"0", "65536", "-1", "", "80a"} {
 		if _, err := ParsePort(raw); err == nil {
 			t.Errorf("ParsePort(%q) succeeded", raw)
+		}
+	}
+}
+
+// Over HTTP, the handler refuses a Host that is not allowed; over HTTPS, it
+// answers any.
+func TestTheHostIsCheckedOverHTTPOnly(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	for _, c := range []struct {
+		cfg  Config
+		want int
+	}{
+		{Config{}, http.StatusForbidden},
+		{Config{TLSCertFile: "c", TLSKeyFile: "k"}, http.StatusTeapot},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/wip", nil)
+		r.Host = "evil.example:8080"
+		w := httptest.NewRecorder()
+		c.cfg.Handler(ok).ServeHTTP(w, r)
+		if w.Code != c.want {
+			t.Errorf("%+v: %d, want %d", c.cfg, w.Code, c.want)
 		}
 	}
 }

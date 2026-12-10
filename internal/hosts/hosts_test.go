@@ -16,6 +16,7 @@ func TestParseReadsNamesAndDomains(t *testing.T) {
 		"karukan.example.com":              true,
 		"KARUKAN.example.COM:8080":         true,
 		"karukan.example.com.":             true,
+		"karukan.example.com.:8080":        true,
 		"api_1":                            true,
 		"svc.cluster.local":                true,
 		"karukan.app.svc.cluster.local:80": true,
@@ -23,7 +24,6 @@ func TestParseReadsNamesAndDomains(t *testing.T) {
 		"other.example.com":                false,
 		"evilsvc.cluster.local":            false,
 		"karukan.example.com.evil.example": false,
-		"":                                 false,
 		":8080":                            false,
 	} {
 		if got := a.Allows(host); got != want {
@@ -47,7 +47,7 @@ func TestParseRefusesWhatIsNotAName(t *testing.T) {
 
 func TestAnAddressAndLocalhostAreAlwaysAllowed(t *testing.T) {
 	var none Allowed
-	for _, host := range []string{"127.0.0.1", "10.1.2.3:8080", "[::1]", "[::1]:8080", "::1", "[fe80::1%25eth0]:80", "localhost", "LOCALHOST:8080", "localhost.", "app.localhost:3000"} {
+	for _, host := range []string{"", "127.0.0.1", "10.1.2.3:8080", "[::1]", "[::1]:8080", "::1", "[fe80::1%25eth0]:80", "localhost", "LOCALHOST:8080", "localhost.", "app.localhost:3000"} {
 		if !none.Allows(host) {
 			t.Errorf("Allows(%q) = false", host)
 		}
@@ -61,14 +61,20 @@ func TestAnAddressAndLocalhostAreAlwaysAllowed(t *testing.T) {
 
 func TestTheHandlerRefusesAHostItDoesNotAllow(t *testing.T) {
 	a, _ := Parse("karukan.example.com")
-	h := a.Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
+	reached := false
+	h := a.Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusTeapot)
+	}))
 	for host, want := range map[string]int{"karukan.example.com": http.StatusTeapot, "127.0.0.1:8080": http.StatusTeapot, "evil.example:8080": http.StatusForbidden} {
 		r := httptest.NewRequest(http.MethodGet, "/wip", nil)
 		r.Host = host
 		w := httptest.NewRecorder()
+		reached = false
 		h.ServeHTTP(w, r)
-		if w.Code != want {
-			t.Errorf("Host %s: %d, want %d", host, w.Code, want)
+		// A refused request never reaches the API.
+		if w.Code != want || reached != (want != http.StatusForbidden) {
+			t.Errorf("Host %s: %d, reached %v; want %d", host, w.Code, reached, want)
 		}
 		if want == http.StatusForbidden && !strings.Contains(w.Body.String(), "KARUKAN_ALLOWED_HOSTS") {
 			t.Errorf("Host %s: %q", host, w.Body.String())
