@@ -374,7 +374,7 @@ paths:
     get:
       tags: [Projects]
       summary: Get a project
-      description: "Returns a project's documents."
+      description: "Returns a project's documents, and whether it is archived."
       parameters:
         - {$ref: "#/components/parameters/Project"}
       responses:
@@ -385,6 +385,66 @@ paths:
               schema: {$ref: "#/components/schemas/Project"}
         "400": {$ref: "#/components/responses/ReadBadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/{project}/archive:
+    post:
+      tags: [Projects]
+      summary: Archive a project
+      description: "Archives a project. Until it is unarchived, karukan refuses every write to it (409, PROJECT_ARCHIVED), and its tasks do not count as WIP. Reads and searches still work."
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/EmptyRequest"}
+            examples:
+              archive:
+                summary: Archive the project
+                value: {}
+      responses:
+        "201":
+          description: The project was archived.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Created"}
+        "400": {$ref: "#/components/responses/WriteBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/ArchiveUnchanged"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/KeyReused"}
+        "500": {$ref: "#/components/responses/Internal"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /projects/{project}/unarchive:
+    post:
+      tags: [Projects]
+      summary: Unarchive a project
+      description: "Unarchives a project: it takes writes again, and its tasks count as WIP again. karukan never refuses this for a WIP limit, even when a count is then above it."
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+        - {$ref: "#/components/parameters/IdempotencyKey"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/EmptyRequest"}
+            examples:
+              unarchive:
+                summary: Unarchive the project
+                value: {}
+      responses:
+        "201":
+          description: The project was unarchived.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Created"}
+        "400": {$ref: "#/components/responses/WriteBadRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/ArchiveUnchanged"}
+        "413": {$ref: "#/components/responses/TooLarge"}
+        "422": {$ref: "#/components/responses/KeyReused"}
         "500": {$ref: "#/components/responses/Internal"}
         "503": {$ref: "#/components/responses/Unavailable"}
   /projects/{project}/changes:
@@ -431,7 +491,7 @@ paths:
               schema: {$ref: "#/components/schemas/ChangesResponse"}
         "400": {$ref: "#/components/responses/WriteBadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
-        "409": {$ref: "#/components/responses/StatusChanged"}
+        "409": {$ref: "#/components/responses/StatusChangedOrArchived"}
         "413": {$ref: "#/components/responses/TooLarge"}
         "422": {$ref: "#/components/responses/RulesOrKeyReused"}
         "500": {$ref: "#/components/responses/Internal"}
@@ -593,6 +653,7 @@ paths:
               schema: {$ref: "#/components/schemas/Created"}
         "400": {$ref: "#/components/responses/WriteBadRequest"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/ProjectArchived"}
         "413": {$ref: "#/components/responses/TooLarge"}
         "422": {$ref: "#/components/responses/KeyReused"}
         "500": {$ref: "#/components/responses/Internal"}
@@ -711,6 +772,11 @@ components:
             - {type: "null"}
       additionalProperties: false
       description: Documents for the record the request creates.
+    EmptyRequest:
+      type: object
+      properties: {}
+      additionalProperties: false
+      description: "No members: `{}`."
     AttachDocumentsRequest:
       type: object
       properties:
@@ -946,7 +1012,8 @@ components:
         documents:
           type: array
           items: {$ref: "#/components/schemas/Id"}
-      required: [id, documents]
+        archived: {type: boolean, description: "Whether the project is archived. An archived project takes no writes, and none of its tasks counts as WIP."}
+      required: [id, documents, archived]
       additionalProperties: false
     ChangesRequest:
       type: object
@@ -1513,7 +1580,7 @@ components:
         count:
           type: integer
           minimum: 0
-          description: The tasks whose current state is a WIP state of their current version.
+          description: "The tasks whose current state is a WIP state of their current version. The tasks of an archived project do not count."
         limit: {type: [integer, "null"], description: "The limit in force, or `null` when none is set."}
       required: [count, limit]
       additionalProperties: false
@@ -1663,6 +1730,28 @@ components:
       required: [type, title, status, detail, code, op]
       additionalProperties: false
       description: "An operation's `if_status` is not its task's latest status row: another call moved the task (a transition or a move_version) since the client read it. Nothing was written. Read the task again, and decide again."
+    ProjectArchived:
+      type: object
+      properties:
+        type: {const: /problems/project-archived}
+        title: {const: The project is archived}
+        status: {const: 409}
+        detail: {type: string}
+        code: {const: PROJECT_ARCHIVED}
+      required: [type, title, status, detail, code]
+      additionalProperties: false
+      description: "The project is archived, so it takes no writes. Nothing was written. Unarchive the project first."
+    ArchiveUnchanged:
+      type: object
+      properties:
+        type: {const: /problems/archive-unchanged}
+        title: {const: "The project's archive state would not change"}
+        status: {const: 409}
+        detail: {type: string}
+        code: {type: string, enum: [PROJECT_ALREADY_ARCHIVED, PROJECT_NOT_ARCHIVED]}
+      required: [type, title, status, detail, code]
+      additionalProperties: false
+      description: "The project to archive is archived (PROJECT_ALREADY_ARCHIVED), or the project to unarchive is not (PROJECT_NOT_ARCHIVED). Nothing was written."
     SearchTooSlow:
       type: object
       properties:
@@ -1855,11 +1944,24 @@ components:
             oneOf:
               - {$ref: "#/components/schemas/RuleViolation"}
               - {$ref: "#/components/schemas/KeyReused"}
-    StatusChanged:
-      description: A task's status changed since the client read it.
+    StatusChangedOrArchived:
+      description: "A task's status changed since the client read it, or the project is archived."
       content:
         "application/problem+json":
-          schema: {$ref: "#/components/schemas/StatusChanged"}
+          schema:
+            oneOf:
+              - {$ref: "#/components/schemas/StatusChanged"}
+              - {$ref: "#/components/schemas/ProjectArchived"}
+    ProjectArchived:
+      description: The project is archived.
+      content:
+        "application/problem+json":
+          schema: {$ref: "#/components/schemas/ProjectArchived"}
+    ArchiveUnchanged:
+      description: "The project is already archived, or already not."
+      content:
+        "application/problem+json":
+          schema: {$ref: "#/components/schemas/ArchiveUnchanged"}
     SearchTooSlow:
       description: The search ran too long.
       content:

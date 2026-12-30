@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/nnaka2992/karukan/internal/problem"
 	"github.com/nnaka2992/karukan/internal/rules"
 	"github.com/nnaka2992/karukan/internal/store"
 )
@@ -31,8 +30,8 @@ type work struct {
 
 // load reads c's project as internal/rules' package doc lists, and checks
 // what the request names: 404 for a project, task, wait or record that is
-// not there (the project's), and 400 for a move_version to a version of
-// another workflow. It reads:
+// not there (the project's), 409 for an archived project, and 400 for a
+// move_version to a version of another workflow. It reads:
 //   - every task an op names, with the waits close_wait names;
 //   - the dependents and the parent of each task whose state an op changes;
 //   - the current dependencies and the children of the tasks above;
@@ -43,11 +42,7 @@ type work struct {
 //   - each task with its version, state, parent, open waits and current
 //     dependencies, and the versions involved.
 func load(ctx context.Context, tx pgx.Tx, c *Changes) (*work, error) {
-	found, err := queries.ProjectExists(ctx, tx, uuid(c.project))
-	if err == nil && !found {
-		err = problem.NotFound("PROJECT_NOT_FOUND", "project %s is not there", idText(c.project))
-	}
-	if err != nil {
+	if err := CheckOpen(ctx, tx, c.project); err != nil {
 		return nil, err
 	}
 	keep, others, err := c.toLoad(ctx, tx)

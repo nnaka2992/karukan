@@ -20,12 +20,12 @@ import (
 func (e *env) race(t *testing.T, path, body, event string) (result, result) {
 	t.Helper()
 	key := newKey()
-	return e.raceTwo(t, path, [2]string{key, key}, [2]string{body, body}, event)
+	return e.raceTwo(t, [2]string{path, path}, [2]string{key, key}, [2]string{body, body}, event)
 }
 
-// raceTwo sends two requests, keys[i] with bodies[i], the second while the
-// first holds its transaction open, as race does.
-func (e *env) raceTwo(t *testing.T, path string, keys, bodies [2]string, event string) (result, result) {
+// raceTwo sends two requests, keys[i] with bodies[i] to paths[i], the second
+// while the first holds its transaction open, as race does.
+func (e *env) raceTwo(t *testing.T, paths, keys, bodies [2]string, event string) (result, result) {
 	t.Helper()
 	held, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -33,13 +33,13 @@ func (e *env) raceTwo(t *testing.T, path string, keys, bodies [2]string, event s
 	first := e.newServer(e.pool)
 	first.runner.Hold = func(context.Context) { close(held); <-release }
 	ra, rb := make(chan result, 1), make(chan result, 1)
-	go deliver(ra, func() result { return post(t, first, path, keys[0], bodies[0]) })
+	go deliver(ra, func() result { return post(t, first, paths[0], keys[0], bodies[0]) })
 	select {
 	case <-held:
 	case r := <-ra:
 		t.Fatalf("the first request ended without holding: %v", r)
 	}
-	go deliver(rb, func() result { return post(t, e.server, path, keys[1], bodies[1]) })
+	go deliver(rb, func() result { return post(t, e.server, paths[1], keys[1], bodies[1]) })
 	e.waiting(t, event, rb)
 	once.Do(func() { close(release) })
 	return <-ra, <-rb
@@ -127,7 +127,7 @@ func TestTwoMovesFromOneReadAreOneAndA409(t *testing.T) {
 		return `{"operations": [{"op": "transition", "task": "` + task + `", "to_state": "` + f.states[state] + `", "if_status": "` + latest + `"}]}`
 	}
 	before, statuses := e.written(t), e.rows(t, "task_status")
-	a, b := e.raceTwo(t, f.path(), [2]string{newKey(), newKey()}, [2]string{move("done"), move("done")}, "advisory")
+	a, b := e.raceTwo(t, [2]string{f.path(), f.path()}, [2]string{newKey(), newKey()}, [2]string{move("done"), move("done")}, "advisory")
 	if a.status != 200 {
 		t.Fatalf("the first: %v", a)
 	}

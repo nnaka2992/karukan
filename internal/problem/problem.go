@@ -1,7 +1,7 @@
 // Package problem is karukan's errors as HTTP answers: RFC 9457 problem
 // details (application/problem+json), of the types the API specification
 // names, with the extension code (and op, when an operation is to blame) on
-// 400 and 404.
+// 400, 404 and 409.
 package problem
 
 import (
@@ -25,7 +25,7 @@ type Problem struct {
 	Title  string `json:"title"`
 	Status int    `json:"status"`
 	Detail string `json:"detail,omitempty"`
-	// Code says which check refused (400 and 404).
+	// Code says which check refused (400, 404 and 409).
 	Code string `json:"code,omitempty"`
 	// Op is the index of the operation to blame, when there is one.
 	Op *int `json:"op,omitempty"`
@@ -81,6 +81,8 @@ const (
 	titleUnavailable      = "The service is unavailable for now"
 	titleSearchTooSlow    = "The search took too long"
 	titleStatusChanged    = "The task's status changed since it was read"
+	titleArchived         = "The project is archived"
+	titleArchiveUnchanged = "The project's archive state would not change"
 	titleInternal         = "Internal error"
 )
 
@@ -131,6 +133,23 @@ func SearchTooSlow(limit time.Duration) *Problem {
 func StatusChanged(op int, task, status, latest string) *Problem {
 	return &Problem{Type: "/problems/status-changed", Title: titleStatusChanged, Status: 409, Code: "STATUS_CHANGED", Op: &op,
 		Detail: fmt.Sprintf("op %d: the latest status row of task %s is %s, not %s; nothing was written, read the task again", op, task, latest, status)}
+}
+
+// Archived is the 409 for a write to an archived project.
+func Archived(project string) *Problem {
+	return &Problem{Type: "/problems/project-archived", Title: titleArchived, Status: 409, Code: "PROJECT_ARCHIVED",
+		Detail: fmt.Sprintf("project %s is archived and takes no writes; nothing was written, unarchive the project first", project)}
+}
+
+// ArchiveUnchanged is the 409 for an archive of an archived project, or an
+// unarchive of one that is not archived.
+func ArchiveUnchanged(project string, archived bool) *Problem {
+	p := &Problem{Type: "/problems/archive-unchanged", Title: titleArchiveUnchanged, Status: 409, Code: "PROJECT_NOT_ARCHIVED",
+		Detail: fmt.Sprintf("project %s is not archived; nothing was written", project)}
+	if archived {
+		p.Code, p.Detail = "PROJECT_ALREADY_ARCHIVED", fmt.Sprintf("project %s is already archived; nothing was written", project)
+	}
+	return p
 }
 
 // Rules is the 422 for a call that breaks the rules: every violation.

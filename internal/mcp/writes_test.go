@@ -120,8 +120,25 @@ func writeProjects(t *testing.T, o *office, w writeSession) {
 		t.Fatalf("%+v", got.WIP)
 	}
 	w.write(t, "set_wip_limit", args{"max_wip": 0})
-	if got := call[map[string]any](t, w.cs, "get_global_wip", args{}); !jsonEqual(got, args{"count": 2, "limit": 0}) {
-		t.Fatalf("%v", got)
+	writeArchives(t, w, p)
+}
+
+// writeArchives archives and unarchives project p, one of whose tasks is WIP,
+// as one of another project is.
+func writeArchives(t *testing.T, w writeSession, p string) {
+	t.Helper()
+	for _, c := range []struct {
+		tool              string
+		archived          bool
+		inProject, global int64
+	}{{"archive_project", true, 0, 1}, {"unarchive_project", false, 1, 2}} {
+		made := w.write(t, c.tool, args{"project_id": p})
+		if got := call[project](t, w.cs, "get_project", args{"project_id": p}); len(made) != 1 || got.Archived != c.archived || got.WIP.Count != c.inProject {
+			t.Fatalf("%s: %v: %+v", c.tool, made, got)
+		}
+		if got := call[map[string]any](t, w.cs, "get_global_wip", args{}); !jsonEqual(got, args{"count": c.global, "limit": 0}) {
+			t.Fatalf("%s: %v", c.tool, got)
+		}
 	}
 }
 
@@ -439,6 +456,8 @@ func TestTheAPIChecksTheBody(t *testing.T) {
 		{"attach_workflow_documents", args{"workflow_id": o.w, "version_id": "..", "documents": []any{o.doc("d", "version", args{})}},
 			`BAD_ID: version is not a UUID: ".."`},
 		{"set_wip_limit", args{"project_id": missing(), "max_wip": 1}, "PROJECT_NOT_FOUND: "},
+		{"unarchive_project", args{"project_id": o.p}, "PROJECT_NOT_ARCHIVED: "},
+		{"archive_project", args{"project_id": o.p, "why": "done"}, `BAD_JSON: the body has a member "why"`},
 	} {
 		c.args[keyArgument] = newKey()
 		refused(t, cs, c.tool, c.args, c.want)

@@ -268,7 +268,8 @@ func (e *env) oracleProject(t tb, project rules.ID) []string {
 	rows, err := e.admin.Query(t.Context(), `SELECT rule || ' ' || coalesce(task::text, '') FROM violations((SELECT array_agg(id) FROM tasks WHERE project_id = $1))
 		WHERE EXISTS (SELECT FROM tasks WHERE project_id = $1)
 		UNION ALL SELECT rule || ' ' || coalesce(task::text, '') FROM link_violations($1)
-		UNION ALL SELECT rule || ' ' || coalesce(task::text, '') FROM doc_violations($1) ORDER BY 1`, uuid(project))
+		UNION ALL SELECT rule || ' ' || coalesce(task::text, '') FROM doc_violations($1)
+		UNION ALL SELECT rule || ' ' || coalesce(task::text, '') FROM archive_violations($1) ORDER BY 1`, uuid(project))
 	return collect(t, rows, err)
 }
 

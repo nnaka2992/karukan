@@ -127,6 +127,7 @@ func (e *env) monitor(t *testing.T, rec *concurrent, stop <-chan struct{}) {
 		}
 		rows, err := e.admin.Query(context.WithoutCancel(t.Context()), `SELECT rule || ' ' || coalesce(task::text, '') FROM violations(NULL)
 			UNION ALL SELECT rule || ' ' || coalesce(task::text, '') FROM link_violations(NULL)
+			UNION ALL SELECT rule || ' ' || coalesce(task::text, '') FROM archive_violations(NULL)
 			UNION ALL SELECT 'WIP ' || scope FROM wip_over()`)
 		found := collect(t, rows, err)
 		rec.mu.Lock()
@@ -196,11 +197,11 @@ func emptyEnv(t *testing.T) *env {
 // tables are every table a call or the setup writes.
 var tables = []string{"content_schemas", "workflows", "versions", "version_states", "transitions", "conditions", "blocked_states",
 	"finished_states", "wip_states", "version_depth_limits", "version_sibling_only_dependencies", "projects", "project_wip_limits",
-	"global_wip_limits", "documents", "tasks", "task_parents", "task_status", "waits", "wait_closes", "dependency_changes",
+	"global_wip_limits", "project_archive_changes", "documents", "tasks", "task_parents", "task_status", "waits", "wait_closes", "dependency_changes",
 	"project_documents", "task_documents", "task_status_documents", "wait_documents", "wait_close_documents",
 	"dependency_change_documents", "requests"}
 
-// copyTo copies e's rows of the setup's tables (the first 14) into other,
+// copyTo copies e's rows of the setup's tables (the first 15) into other,
 // in one transaction.
 func (e *env) copyTo(t *testing.T, other *env) {
 	t.Helper()
@@ -218,7 +219,7 @@ func (e *env) copyTo(t *testing.T, other *env) {
 	if _, err := to.Exec(ctx, "BEGIN"); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range tables[:14] {
+	for _, table := range tables[:15] {
 		var buf bytes.Buffer
 		if _, err := from.Conn().PgConn().CopyTo(ctx, &buf, "COPY "+table+" TO STDOUT"); err != nil {
 			t.Fatal(err)

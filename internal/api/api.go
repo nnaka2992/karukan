@@ -5,10 +5,10 @@
 // internal/call then runs it in one transaction with its key.
 //
 // The calls are here: content schemas, workflows, their versions and the
-// documents of both, projects, the WIP limits, and a project's changes,
-// which internal/changes runs: its prepare function reads the request, and
-// its call's Lock takes the project's and tasks' locks before the key is
-// looked up. The reads (GET) do not go through internal/call.
+// documents of both, projects, their archives, the WIP limits, and a
+// project's changes, which internal/changes runs: its prepare function reads
+// the request, and its call's Lock takes the project's and tasks' locks
+// before the key is looked up. The reads (GET) do not go through internal/call.
 package api
 
 import (
@@ -73,6 +73,8 @@ func (s *Server) routes() []route {
 		{"POST /workflows/{workflow}/versions", s.registerVersion},
 		{"POST /workflows/{workflow}/versions/{version}/documents", s.attachVersionDocuments},
 		{"POST /projects", s.createProject},
+		{"POST /projects/{project}/archive", s.archiveProject(true)},
+		{"POST /projects/{project}/unarchive", s.archiveProject(false)},
 		{"POST /projects/{project}/changes", s.changeProject},
 		{"POST /projects/{project}/wip-limits", s.setProjectWIPLimit},
 		{"POST /projects/{project}/tasks/search", s.searchTasks},

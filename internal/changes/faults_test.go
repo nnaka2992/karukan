@@ -119,7 +119,7 @@ func TestAFailedStatementWritesNothing(t *testing.T) {
 		{"LockExclusive", e.service, sc.request([]sop{tr("T", "ip")})},
 		{"Neighbours", e.service, sc.request([]sop{tr("T", "ip")})},
 		{"Neighbours", noLocks, sc.request([]sop{tr("T", "ip")})},
-		{"ProjectExists", e.service, sc.request([]sop{tr("T", "ip")})},
+		{"ProjectArchived", e.service, sc.request([]sop{tr("T", "ip")})},
 		{"Ancestors", e.service, sc.request([]sop{mk("N", "v1", "T")})},
 		{"Related", e.service, sc.request([]sop{tr("T", "ip")})},
 		{"LoadTasks", e.service, sc.request([]sop{tr("T", "ip")})},

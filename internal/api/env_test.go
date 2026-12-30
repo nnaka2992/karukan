@@ -205,7 +205,7 @@ func (e *env) rows(t tb, table string) int {
 // tables is every table a write here adds to.
 var tables = []string{"content_schemas", "documents", "workflows", "workflow_documents", "versions", "version_states", "transitions",
 	"conditions", "blocked_states", "finished_states", "wip_states", "version_depth_limits", "version_sibling_only_dependencies",
-	"version_documents", "projects", "project_documents", "project_wip_limits", "global_wip_limits", "requests"}
+	"version_documents", "projects", "project_documents", "project_wip_limits", "global_wip_limits", "project_archive_changes", "requests"}
 
 // written counts the rows of tables.
 func (e *env) written(t tb) map[string]int {

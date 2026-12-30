@@ -121,7 +121,7 @@ func TestGetProject(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	bare := e.write(t, "/projects", args{})["id"].(string)
-	if got := call[map[string]any](t, cs, "get_project", args{"project_id": bare}); !jsonEqual(got, args{"id": bare, "documents": []any{}, "wip": args{"count": 0, "limit": nil}}) {
+	if got := call[map[string]any](t, cs, "get_project", args{"project_id": bare}); !jsonEqual(got, args{"id": bare, "documents": []any{}, "archived": false, "wip": args{"count": 0, "limit": nil}}) {
 		t.Fatalf("a project without a limit: %v", got)
 	}
 	refused(t, cs, "get_project", args{"project_id": missing()}, "PROJECT_NOT_FOUND: ")

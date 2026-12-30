@@ -234,9 +234,11 @@ func readMap[R, V any](rows []R, view func(R) V) []V {
 type projectView struct {
 	ID        pgtype.UUID   `json:"id"`
 	Documents []pgtype.UUID `json:"documents"`
+	Archived  bool          `json:"archived"`
 }
 
-// getProject reads a project: its documents' ids.
+// getProject reads a project: its documents' ids, and whether it is
+// archived.
 func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {
 	s.serveRead(w, r, func(ctx context.Context, _ url.Values) (any, error) {
 		project, err := request.ID("project", r.PathValue("project"))
@@ -256,7 +258,8 @@ type wipView struct {
 }
 
 // getProjectWIP reads a project's WIP: how many of its tasks are in a state
-// their current version counts, and the project's limit now.
+// their current version counts (none when it is archived), and the project's
+// limit now.
 func (s *Server) getProjectWIP(w http.ResponseWriter, r *http.Request) {
 	s.serveRead(w, r, func(ctx context.Context, _ url.Values) (any, error) {
 		project, err := request.ID("project", r.PathValue("project"))
@@ -269,7 +272,7 @@ func (s *Server) getProjectWIP(w http.ResponseWriter, r *http.Request) {
 }
 
 // getGlobalWIP reads the WIP of all of karukan, as getProjectWIP reads a
-// project's.
+// project's: the tasks of the archived projects do not count.
 func (s *Server) getGlobalWIP(w http.ResponseWriter, r *http.Request) {
 	s.serveRead(w, r, func(ctx context.Context, _ url.Values) (any, error) {
 		row, err := queries.ReadGlobalWIP(ctx, s.db)

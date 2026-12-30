@@ -23,20 +23,16 @@ func (q *Queries) InsertGlobalWIPLimit(ctx context.Context, db DBTX, maxWip int3
 }
 
 const insertProjectWIPLimit = `-- name: InsertProjectWIPLimit :one
-INSERT INTO project_wip_limits (project_id, max_wip)
-SELECT p.id, $1 FROM projects AS p WHERE p.id = $2
-RETURNING id
+INSERT INTO project_wip_limits (project_id, max_wip) VALUES ($1, $2) RETURNING id
 `
 
 type InsertProjectWIPLimitParams struct {
-	MaxWip    int32
 	ProjectID pgtype.UUID
+	MaxWip    int32
 }
 
-// InsertProjectWIPLimit adds a project's limit; no row when the project is
-// not there.
 func (q *Queries) InsertProjectWIPLimit(ctx context.Context, db DBTX, arg InsertProjectWIPLimitParams) (pgtype.UUID, error) {
-	row := db.QueryRow(ctx, insertProjectWIPLimit, arg.MaxWip, arg.ProjectID)
+	row := db.QueryRow(ctx, insertProjectWIPLimit, arg.ProjectID, arg.MaxWip)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err

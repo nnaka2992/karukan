@@ -100,7 +100,7 @@ func world(t *testing.T, tx pgx.Tx) map[string]pgtype.UUID {
 
 func TestTheChangeQueries(t *testing.T) {
 	t.Parallel()
-	ctx, conn, q := t.Context(), service(t), New()
+	ctx, conn := t.Context(), service(t)
 	tx := must(conn.Begin(ctx))(t)
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	n := world(t, tx)
@@ -116,8 +116,34 @@ func TestTheChangeQueries(t *testing.T) {
 	checkReads(t, conn, n)
 	checkLoads(t, conn, n)
 	checkWIP(t, conn, n)
-	if found := must(q.ProjectExists(ctx, conn, n["project"]))(t); !found || must(q.ProjectExists(ctx, conn, n["p"]))(t) {
-		t.Fatal("ProjectExists")
+	checkArchives(t, conn, n)
+}
+
+// checkArchives archives and unarchives the project: its latest change says
+// whether it is archived, and its tasks are in the global count while it is
+// not.
+func checkArchives(t *testing.T, db DBTX, n map[string]pgtype.UUID) {
+	t.Helper()
+	ctx, q, project := t.Context(), New(), n["project"]
+	if _, err := q.ProjectArchived(ctx, db, n["p"]); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("ProjectArchived of no project: %v", err)
+	}
+	counted := must(q.GlobalWIP(ctx, db))(t)
+	if must(q.ProjectArchived(ctx, db, project))(t) || counted == 0 {
+		t.Fatalf("a project without a change is archived, or none of its tasks is counted: %d", counted)
+	}
+	last := pgtype.UUID{Valid: true}
+	for _, archive := range []bool{true, false, true} {
+		made := must(q.InsertArchiveChange(ctx, db, InsertArchiveChangeParams{ProjectID: project, Archive: archive}))(t)
+		want := counted
+		if archive {
+			want = 0
+		}
+		if archived, count := must(q.ProjectArchived(ctx, db, project))(t), must(q.GlobalWIP(ctx, db))(t); archived != archive || count != want ||
+			slices.Compare(made.Bytes[:], last.Bytes[:]) <= 0 {
+			t.Fatalf("archive %v: archived %v, %d in the global count; row %s after %s", archive, archived, count, made, last)
+		}
+		last = made
 	}
 }
 

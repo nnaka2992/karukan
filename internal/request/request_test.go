@@ -228,6 +228,13 @@ func TestDecodeTakesTheExactNames(t *testing.T) {
 	if _, err := Decode([]byte(`{"inner": {"A": "x"}}`), &n); !refused(err, "BAD_JSON", `inner has a member "A"; the names are a`) {
 		t.Fatalf("Decode = %v", err)
 	}
+	// A request without members takes {} alone.
+	if _, err := Decode([]byte(`{"a": 1}`), &struct{}{}); !refused(err, "BAD_JSON", `the body has a member "a"; it takes none`) {
+		t.Fatalf("Decode = %v", err)
+	}
+	if canonical, err := Decode([]byte(` { } `), &struct{}{}); err != nil || string(canonical) != "{}" {
+		t.Fatalf("Decode = %s, %v", canonical, err)
+	}
 }
 
 // jsonb takes no U+0000 in a string or a name. A number has at most 100

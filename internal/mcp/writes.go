@@ -49,7 +49,10 @@ const (
 		"(transition) or version (move_version), open and close waits, add and remove dependencies, and attach documents. " +
 		"karukan checks the rules on the whole batch: if any rule fails, it writes nothing, and the error lists every violation. " +
 		"The result gives the records each operation wrote."
-	setWIPLimitText = "Sets the WIP limit of a project, or without project_id of the whole installation: the most tasks that may be " +
+	archiveProjectText = "Archives a project that is no longer worked on: until unarchive_project, karukan refuses every write to it " +
+		"(PROJECT_ARCHIVED), and its tasks do not count as WIP. The reads and search still work."
+	unarchiveProjectText = "Unarchives a project: it takes writes again, and its tasks count as WIP again, even above a WIP limit."
+	setWIPLimitText      = "Sets the WIP limit of a project, or without project_id of the whole installation: the most tasks that may be " +
 		"in a WIP state. The latest limit is in force."
 )
 
@@ -85,6 +88,8 @@ func writes() []write {
 			[]string{"/workflows/{workflow}/documents", "/workflows/{workflow}/versions/{version}/documents"}},
 		{"create_project", "Create a project", createProjectText, nil, []string{"/projects"}},
 		{"apply_changes", "Apply changes to a project", applyChangesText, []pathID{project}, []string{"/projects/{project}/changes"}},
+		{"archive_project", "Archive a project", archiveProjectText, []pathID{project}, []string{"/projects/{project}/archive"}},
+		{"unarchive_project", "Unarchive a project", unarchiveProjectText, []pathID{project}, []string{"/projects/{project}/unarchive"}},
 		{"set_wip_limit", "Set a WIP limit", setWIPLimitText, []pathID{limited}, []string{"/wip-limits", "/projects/{project}/wip-limits"}},
 	}
 }

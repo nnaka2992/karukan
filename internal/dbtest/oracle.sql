@@ -128,7 +128,31 @@ CREATE FUNCTION table_counts() RETURNS text LANGUAGE sql STABLE AS $$
     (SELECT count(*) FROM project_documents), (SELECT count(*) FROM task_documents), (SELECT count(*) FROM task_status_documents),
     (SELECT count(*) FROM wait_documents), (SELECT count(*) FROM wait_close_documents), (SELECT count(*) FROM dependency_change_documents),
     (SELECT count(*) FROM requests), (SELECT count(*) FROM wip_states), (SELECT count(*) FROM project_wip_limits),
-    (SELECT count(*) FROM global_wip_limits)) $$;
+    (SELECT count(*) FROM global_wip_limits), (SELECT count(*) FROM project_archive_changes)) $$;
+
+-- Archives: the stretches of time a project was archived, each from an archive's row to the next row of the project (NULL:
+-- until now). The ids are uuidv7s made under the project's locks, so they are in the order of time.
+CREATE VIEW archived_spans AS SELECT project_id, id AS since, next AS until FROM
+  (SELECT *, lead(id) OVER (PARTITION BY project_id ORDER BY id) AS next FROM project_archive_changes) x WHERE change = 'archive';
+CREATE FUNCTION archived(p uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM archived_spans WHERE project_id = p AND until IS NULL) $$;
+-- A project's changes alternate, an archive first, and no row of the project was made while it was archived (p NULL = all).
+CREATE FUNCTION archive_violations(p uuid) RETURNS TABLE (rule text, task uuid) LANGUAGE sql STABLE AS $$
+  WITH made(project_id, task, id) AS (
+    SELECT project_id, id, id FROM tasks
+    UNION ALL SELECT t.project_id, t.id, s.id FROM task_status s JOIN tasks t ON t.id = s.task_id
+    UNION ALL SELECT t.project_id, t.id, w.id FROM waits w JOIN tasks t ON t.id = w.task_id
+    UNION ALL SELECT t.project_id, t.id, z.id FROM wait_closes z JOIN waits w ON w.id = z.wait_id JOIN tasks t ON t.id = w.task_id
+    UNION ALL SELECT project_id, task_id, id FROM dependency_changes
+    UNION ALL SELECT project_id, NULL, document_id FROM project_documents
+    UNION ALL SELECT project_id, NULL, id FROM project_wip_limits)
+  SELECT DISTINCT 'ARCHIVED_WRITE', m.task FROM made m JOIN archived_spans a ON a.project_id = m.project_id
+   WHERE (p IS NULL OR m.project_id = p) AND m.id > a.since AND (a.until IS NULL OR m.id < a.until)
+  UNION ALL
+  SELECT DISTINCT 'ARCHIVE_ALTERNATION', NULL::uuid FROM
+    (SELECT change, lag(change) OVER (PARTITION BY project_id ORDER BY id) AS prev
+       FROM project_archive_changes WHERE p IS NULL OR project_id = p) x
+   WHERE (prev IS NULL AND change = 'unarchive') OR prev = change $$;
 
 -- WIP limits. Counted from the oracle's own view cur (DISTINCT ON over the whole history), not with the
 -- service's query (successor anti-join), so a mistake in one of the two forms shows up as a disagreement.
@@ -137,21 +161,21 @@ CREATE FUNCTION wip_limit_project(p uuid) RETURNS int LANGUAGE sql STABLE AS $$
   SELECT max_wip FROM project_wip_limits WHERE project_id = p ORDER BY id DESC LIMIT 1 $$;
 CREATE FUNCTION wip_limit_global() RETURNS int LANGUAGE sql STABLE AS $$
   SELECT max_wip FROM global_wip_limits ORDER BY id DESC LIMIT 1 $$;
--- count(scope): tasks whose latest status row's (version, state) is in wip_states. Parents and children alike.
+-- count(scope): tasks whose latest status row's (version, state) is in wip_states. Parents and children alike; none of an
+-- archived project.
 CREATE FUNCTION wip_count_project(p uuid) RETURNS int LANGUAGE sql STABLE AS $$
   SELECT count(*)::int FROM cur c JOIN tasks t ON t.id = c.task_id
     JOIN wip_states w ON w.version_id = c.version_id AND w.state_id = c.state_id
-   WHERE t.project_id = p $$;
+   WHERE t.project_id = p AND NOT archived(p) $$;
 CREATE FUNCTION wip_count_global() RETURNS int LANGUAGE sql STABLE AS $$
-  SELECT count(*)::int FROM cur c
-    JOIN wip_states w ON w.version_id = c.version_id AND w.state_id = c.state_id $$;
+  SELECT coalesce(sum(wip_count_project(p.id)), 0)::int FROM projects p $$;
 -- every scope with its count and current limit: one row per project and one for the whole database.
 -- STABLE: called in one statement, it sees one snapshot (used for the snapshots taken during the concurrent runs).
 CREATE FUNCTION wip_scopes() RETURNS TABLE (scope text, project uuid, cnt int, lim int) LANGUAGE sql STABLE AS $$
   SELECT 'global', NULL::uuid, wip_count_global(), wip_limit_global()
   UNION ALL
   SELECT 'project', p.id, wip_count_project(p.id), wip_limit_project(p.id) FROM projects p $$;
--- the snapshot invariant (only meaningful while no limit is lowered): no scope above its limit
+-- the snapshot invariant (only meaningful while no limit is lowered and no project unarchived): no scope above its limit
 CREATE FUNCTION wip_over() RETURNS TABLE (scope text, project uuid, cnt int, lim int) LANGUAGE sql STABLE AS $$
   SELECT * FROM wip_scopes() WHERE lim IS NOT NULL AND cnt > lim $$;
 -- the WIP rule of one call, judged on the rows: before_p / before_g are the counts taken in the same transaction

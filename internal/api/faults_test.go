@@ -44,6 +44,12 @@ func TestAFailedStatementWritesNothing(t *testing.T) {
 		{"a project's WIP limit", "REVOKE INSERT ON project_wip_limits FROM %s", func(t *testing.T, e *env) (string, string) {
 			return "/projects/" + e.created(t, "/projects", `{}`)["id"].(string) + "/wip-limits", `{"max_wip": 1}`
 		}},
+		{"whether a limit's project is archived", "REVOKE SELECT ON project_archive_changes FROM %s", func(t *testing.T, e *env) (string, string) {
+			return "/projects/" + e.created(t, "/projects", `{}`)["id"].(string) + "/wip-limits", `{"max_wip": 1}`
+		}},
+		{"a project's archive", "REVOKE INSERT ON project_archive_changes FROM %s", func(t *testing.T, e *env) (string, string) {
+			return "/projects/" + e.created(t, "/projects", `{}`)["id"].(string) + "/archive", `{}`
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

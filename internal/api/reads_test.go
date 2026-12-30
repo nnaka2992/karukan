@@ -22,14 +22,15 @@ import (
 //   - d, in v1 todo, depending on c (done in v1, so d is ready);
 //   - e, in v2 todo, depending on a (todo, so e is not ready).
 //
-// p's WIP limit was 5 and is 2. Project q has one task in v1 doing, so the
-// WIP of all of karukan is 2 (b and q's), with no limit.
+// p's WIP limit was 5 and is 2. Project q, archived and unarchived, has one
+// task in v1 doing, and so has project r, archived again since: the WIP of
+// all of karukan is 2 (b and q's), with no limit.
 type readOffice struct {
 	sc                                *readScene
 	schema                            map[string]pgtype.UUID
 	w, v1, v2                         pgtype.UUID
 	todo, doing, blocked, done        pgtype.UUID
-	p, q                              pgtype.UUID
+	p, q, r                           pgtype.UUID
 	a, b, c, d, e, qt                 pgtype.UUID
 	bStatus                           []pgtype.UUID
 	w0, w0Close, w1                   pgtype.UUID
@@ -102,6 +103,14 @@ func (o *readOffice) tasks() {
 	o.dOnC = sc.depend(o.p, o.d, o.c, "add")
 	o.eOnA = sc.depend(o.p, o.e, o.a, "add")
 	o.qt = sc.task(o.q, o.v1, o.doing)
+	o.r = sc.project()
+	sc.task(o.r, o.v1, o.doing)
+	for _, change := range []struct {
+		project pgtype.UUID
+		change  string
+	}{{o.q, "archive"}, {o.r, "archive"}, {o.q, "unarchive"}, {o.r, "unarchive"}, {o.r, "archive"}} {
+		sc.queue("INSERT INTO project_archive_changes (project_id, id, change) VALUES ($1, $2, $3)", change.project, sc.id(), change.change)
+	}
 	sc.queue("INSERT INTO project_wip_limits (project_id, id, max_wip) VALUES ($1, $2, 5), ($1, $3, 2)", o.p, sc.id(), sc.id())
 }
 
@@ -117,12 +126,14 @@ func TestTheReadsAnswer(t *testing.T) {
 	t.Parallel()
 	o := newReadOffice(t, newEnv(t))
 	sc := o.sc
-	sc.want(o.projectPath(), readJSON{"id": o.p, "documents": readIDs(o.dp1, o.dp2)})
-	sc.want("/projects/"+o.q.String(), readJSON{"id": o.q, "documents": readIDs()})
+	sc.want(o.projectPath(), readJSON{"id": o.p, "documents": readIDs(o.dp1, o.dp2), "archived": false})
+	sc.want("/projects/"+o.q.String(), readJSON{"id": o.q, "documents": readIDs(), "archived": false})
+	sc.want("/projects/"+o.r.String(), readJSON{"id": o.r, "documents": readIDs(), "archived": true})
 	sc.wantFound(o.p, `{"ready": true}`, o.a, o.d)
 	sc.wantFound(o.q, `{"ready": true}`)
 	sc.want(o.projectPath()+"/wip", readJSON{"count": 1, "limit": 2})
 	sc.want("/projects/"+o.q.String()+"/wip", readJSON{"count": 1, "limit": nil})
+	sc.want("/projects/"+o.r.String()+"/wip", readJSON{"count": 0, "limit": nil})
 	sc.want("/wip", readJSON{"count": 2, "limit": nil})
 	sc.queue("INSERT INTO global_wip_limits (id, max_wip) VALUES ($1, 0)", sc.id())
 	sc.commit()
