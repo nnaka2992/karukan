@@ -12,8 +12,10 @@ import (
 )
 
 const insertArchiveChange = `-- name: InsertArchiveChange :one
-INSERT INTO project_archive_changes (project_id, change)
-VALUES ($1, (CASE WHEN $2::boolean THEN 'archive' ELSE 'unarchive' END)::archive_change)
+INSERT INTO project_archive_changes (project_id, id, change)
+SELECT $1, n.id, (CASE WHEN $2::boolean THEN 'archive' ELSE 'unarchive' END)::archive_change
+  FROM (SELECT uuidv7() AS id) AS n
+ WHERE NOT EXISTS (SELECT FROM project_archive_changes AS a WHERE a.project_id = $1 AND a.id >= n.id)
 RETURNING id
 `
 
@@ -22,7 +24,9 @@ type InsertArchiveChangeParams struct {
 	Archive   bool
 }
 
-// InsertArchiveChange archives the project, or unarchives it.
+// InsertArchiveChange archives the project, or unarchives it. No row when
+// the id is not above the project's latest: the clock went back, and the
+// change would not be the latest.
 func (q *Queries) InsertArchiveChange(ctx context.Context, db DBTX, arg InsertArchiveChangeParams) (pgtype.UUID, error) {
 	row := db.QueryRow(ctx, insertArchiveChange, arg.ProjectID, arg.Archive)
 	var id pgtype.UUID

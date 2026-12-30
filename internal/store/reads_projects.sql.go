@@ -18,10 +18,10 @@ SELECT
      SELECT EXISTS (SELECT FROM wip_states AS w WHERE w.version_id = s.version_id AND w.state_id = s.state_id) AS counted
      FROM task_status AS s WHERE s.task_id = t.id ORDER BY s.id DESC LIMIT 1) AS c
    WHERE c.counted
-     AND NOT EXISTS (
-       SELECT FROM (SELECT DISTINCT ON (h.project_id) h.project_id, h.change
-                      FROM project_archive_changes AS h ORDER BY h.project_id, h.id DESC) AS a
-        WHERE a.change = 'archive' AND a.project_id = t.project_id)) AS count,
+     AND t.project_id NOT IN (
+       SELECT a.project_id FROM (SELECT DISTINCT ON (h.project_id) h.project_id, h.change
+                                   FROM project_archive_changes AS h ORDER BY h.project_id, h.id DESC) AS a
+        WHERE a.change = 'archive')) AS count,
   l.max_wip
 FROM (SELECT) AS one
 LEFT JOIN global_wip_limits AS l ON l.id = (SELECT m.id FROM global_wip_limits AS m ORDER BY m.id DESC LIMIT 1)
@@ -33,7 +33,10 @@ type ReadGlobalWIPRow struct {
 }
 
 // ReadGlobalWIP reads the WIP of all of karukan, as ReadProjectWIP reads a
-// project's: the tasks of the archived projects do not count.
+// project's: the tasks of the archived projects do not count. NOT IN, as no
+// project_id is NULL: PostgreSQL 18.7 expects one or two archived projects
+// of a few hundred, and with NOT EXISTS chose a nested loop over them, three
+// times as slow at 100,000 WIP tasks.
 func (q *Queries) ReadGlobalWIP(ctx context.Context, db DBTX) (ReadGlobalWIPRow, error) {
 	row := db.QueryRow(ctx, readGlobalWIP)
 	var i ReadGlobalWIPRow

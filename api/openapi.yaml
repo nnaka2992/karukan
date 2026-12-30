@@ -776,7 +776,6 @@ components:
       type: object
       properties: {}
       additionalProperties: false
-      description: "No members: `{}`."
     AttachDocumentsRequest:
       type: object
       properties:

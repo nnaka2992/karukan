@@ -145,6 +145,20 @@ func checkArchives(t *testing.T, db DBTX, n map[string]pgtype.UUID) {
 		}
 		last = made
 	}
+	checkClockWentBack(t, db, project)
+}
+
+// checkClockWentBack: a change whose id is not above the project's latest
+// would not be the latest, and is none.
+func checkClockWentBack(t *testing.T, db DBTX, project pgtype.UUID) {
+	t.Helper()
+	ctx, q := t.Context(), New()
+	if _, err := db.Exec(ctx, `INSERT INTO project_archive_changes (project_id, id, change) VALUES ($1, uuidv7(interval '1 hour'), 'unarchive')`, project); err != nil {
+		t.Fatal(err)
+	}
+	if made, err := q.InsertArchiveChange(ctx, db, InsertArchiveChangeParams{ProjectID: project, Archive: true}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("a change below the latest: %s, %v", made, err)
+	}
 }
 
 func same(a, b []pgtype.UUID) bool {
