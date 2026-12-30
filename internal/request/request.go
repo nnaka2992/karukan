@@ -88,13 +88,21 @@ func fields(tree any, t reflect.Type, at string) error {
 	for _, name := range slices.Sorted(maps.Keys(object)) {
 		field, ok := types[name]
 		if !ok {
-			return problem.Invalid("BAD_JSON", "%s has a member %q; the names are %s", where(at), name, strings.Join(slices.Sorted(maps.Keys(types)), ", "))
+			return problem.Invalid("BAD_JSON", "%s has a member %q; %s", where(at), name, takes(slices.Sorted(maps.Keys(types))))
 		}
 		if err := shape(object[name], field, member(at, name)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// takes says which members an object takes: names.
+func takes(names []string) string {
+	if len(names) == 0 {
+		return "it takes none"
+	}
+	return "the names are " + strings.Join(names, ", ")
 }
 
 // elements checks an array, the JSON of slice t.

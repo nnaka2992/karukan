@@ -48,10 +48,17 @@ SELECT count(*)::int
   FROM task_status AS s
   JOIN wip_states AS w ON w.version_id = s.version_id AND w.state_id = s.state_id
  WHERE NOT EXISTS (SELECT FROM task_status AS n WHERE n.task_id = s.task_id AND n.prev_id = s.id)
+   AND NOT EXISTS (
+     SELECT FROM (SELECT DISTINCT ON (c.project_id) c.project_id, c.change
+                    FROM project_archive_changes AS c ORDER BY c.project_id, c.id DESC) AS a
+       JOIN tasks AS t ON t.project_id = a.project_id
+      WHERE a.change = 'archive' AND t.id = s.task_id)
 `
 
 // GlobalWIP counts every task whose latest status row (the row no row
-// follows: UNIQUE (task_id, prev_id)) is in a WIP state of its version.
+// follows: UNIQUE (task_id, prev_id)) is in a WIP state of its version,
+// but the tasks of the archived projects (each project's latest change is
+// an archive).
 func (q *Queries) GlobalWIP(ctx context.Context, db DBTX) (int32, error) {
 	row := db.QueryRow(ctx, globalWIP)
 	var column_1 int32
@@ -427,17 +434,6 @@ func (q *Queries) Neighbours(ctx context.Context, db DBTX, tasks []pgtype.UUID) 
 	return tasks_2, err
 }
 
-const projectExists = `-- name: ProjectExists :one
-SELECT EXISTS (SELECT FROM projects WHERE id = $1)
-`
-
-func (q *Queries) ProjectExists(ctx context.Context, db DBTX, id pgtype.UUID) (bool, error) {
-	row := db.QueryRow(ctx, projectExists, id)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const projectWIP = `-- name: ProjectWIP :one
 SELECT count(*)::int
   FROM tasks AS t
@@ -449,10 +445,12 @@ SELECT count(*)::int
 `
 
 // ProjectWIP counts the project's tasks whose latest status row is in a WIP
-// state of its version. The latest row itself answers whether it counts
-// (EXISTS inside the subquery that picks it): joining wip_states to the
-// latest rows made PostgreSQL 18.7 choose a plan that took 96 ms, not 61,
-// at 1,000,000 rows (the API specification's operations note).
+// state of its version. Only a change counts them, and an archived project
+// takes none, so it does not read whether the project is archived. The
+// latest row itself answers whether it counts (EXISTS inside the subquery
+// that picks it): joining wip_states to the latest rows made PostgreSQL 18.7
+// choose a plan that took 96 ms, not 61, at 1,000,000 rows (the API
+// specification's operations note).
 func (q *Queries) ProjectWIP(ctx context.Context, db DBTX, projectID pgtype.UUID) (int32, error) {
 	row := db.QueryRow(ctx, projectWIP, projectID)
 	var column_1 int32

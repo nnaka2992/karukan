@@ -14,8 +14,9 @@
 //     their parents, one statement each, in ascending key order.
 //     internal/call then looks the idempotency key up.
 //  4. Body reads what internal/rules' package doc lists, finds the 404s
-//     and the 400s left, refuses (409) an op whose if_status is not its
-//     task's latest status row, and applies the ops (rules.Apply). When the WIP
+//     and the 400s left, refuses (409) an archived project, and an op whose
+//     if_status is not its task's latest status row, and applies the ops
+//     (rules.Apply). When the WIP
 //     count rises and no other rule is broken, it takes the WIP lock (the
 //     last lock), has internal/call look the key up again in a new
 //     statement (call.Relook), reads the limits and recounts the scopes
@@ -23,6 +24,9 @@
 //     with theirs, from counts read without the lock: the call writes
 //     nothing. An accepted call writes its rows, its documents and their
 //     links, and internal/call its key, in the same transaction.
+//
+// An archive or an unarchive of a project (archive.go) runs apart from the
+// steps above: under the project's lock, exclusive, and then the WIP lock.
 //
 // The locks: a project's or a task's key is the last 8 bytes of its id
 // with the sign bit cleared (taskKey), a project's then made negative

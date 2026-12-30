@@ -7,12 +7,8 @@
 -- name: LockWIP :exec
 SELECT pg_advisory_xact_lock(1464422448, 0);
 
--- InsertProjectWIPLimit adds a project's limit; no row when the project is
--- not there.
 -- name: InsertProjectWIPLimit :one
-INSERT INTO project_wip_limits (project_id, max_wip)
-SELECT p.id, sqlc.arg(max_wip) FROM projects AS p WHERE p.id = sqlc.arg(project_id)
-RETURNING id;
+INSERT INTO project_wip_limits (project_id, max_wip) VALUES (sqlc.arg(project_id), sqlc.arg(max_wip)) RETURNING id;
 
 -- name: InsertGlobalWIPLimit :one
 INSERT INTO global_wip_limits (max_wip) VALUES (sqlc.arg(max_wip)) RETURNING id;

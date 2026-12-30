@@ -22,7 +22,7 @@ const (
 		"Use it for the document ids that other results give. Ids that name no document are listed in not_found."
 	getGlobalWIPText = "Returns the WIP of the whole installation: how many tasks are in a state that their version counts as WIP, " +
 		"and the limit (null: none). Use it to see whether more work can start."
-	getProjectText = "Returns a project: its documents, and its WIP: how many of its tasks are in a state that their version " +
+	getProjectText = "Returns a project: its documents, whether it is archived, and its WIP: how many of its tasks are in a state that their version " +
 		"counts as WIP, and the limit (null: none). Use it to see whether more work can start in the project."
 	getTaskText = "Returns a task as it is now: its workflow, version and state, its latest status row, its parent and children, " +
 		"the tasks it depends on and that depend on it, its open waits and its documents. Use it to see where a task stands."

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nnaka2992/karukan/internal/call"
 	"github.com/nnaka2992/karukan/internal/rules"
 )
 
@@ -130,21 +131,28 @@ type lock struct {
 // holds before it commits.
 func (sc *scene) heldLocks(ops ...sop) (outcome, []lock) {
 	sc.t.Helper()
-	var held []lock
-	runner := *sc.runner
+	runner, held := sc.e.watchLocks(sc.t)
+	saved := sc.runner
+	sc.runner = runner
+	defer func() { sc.runner = saved }()
+	return sc.do(ops...), *held
+}
+
+// watchLocks is a runner that keeps, in the list, the advisory locks its
+// call holds before it commits.
+func (e *env) watchLocks(t tb) (*call.Runner, *[]lock) {
+	held := &[]lock{}
+	runner := *e.runner
 	runner.Hold = func(ctx context.Context) {
-		rows, err := sc.e.admin.Query(ctx, `SELECT l.mode || ' ' || CASE l.objsubid WHEN 1 THEN ((l.classid::bigint << 32) | l.objid::bigint)::text
+		rows, err := e.admin.Query(ctx, `SELECT l.mode || ' ' || CASE l.objsubid WHEN 1 THEN ((l.classid::bigint << 32) | l.objid::bigint)::text
 			ELSE l.classid || ',' || l.objid END FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
 			WHERE l.locktype = 'advisory' AND a.datname = current_database() ORDER BY 1`)
-		for _, s := range collect(sc.t, rows, err) {
+		for _, s := range collect(t, rows, err) {
 			mode, key, _ := strings.Cut(s, " ")
-			held = append(held, lock{mode, key})
+			*held = append(*held, lock{mode, key})
 		}
 	}
-	saved := sc.runner
-	sc.runner = &runner
-	defer func() { sc.runner = saved }()
-	return sc.do(ops...), held
+	return &runner, held
 }
 
 // The keys of the locks: a project's is -k - 1 and a task's k, k being the

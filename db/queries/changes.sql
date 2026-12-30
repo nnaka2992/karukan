@@ -23,9 +23,6 @@ SELECT array(
   UNION
   SELECT p.parent_id FROM task_parents AS p WHERE p.task_id = ANY (sqlc.arg(tasks)::uuid[]))::uuid[] AS tasks;
 
--- name: ProjectExists :one
-SELECT EXISTS (SELECT FROM projects WHERE id = sqlc.arg(id));
-
 -- Ancestors is the tasks and their ancestors.
 -- name: Ancestors :one
 WITH RECURSIVE up (id) AS (
@@ -128,10 +125,12 @@ SELECT coalesce((SELECT l.max_wip FROM project_wip_limits AS l WHERE l.project_i
        coalesce((SELECT g.max_wip FROM global_wip_limits AS g ORDER BY g.id DESC LIMIT 1), -1)::int AS global;
 
 -- ProjectWIP counts the project's tasks whose latest status row is in a WIP
--- state of its version. The latest row itself answers whether it counts
--- (EXISTS inside the subquery that picks it): joining wip_states to the
--- latest rows made PostgreSQL 18.7 choose a plan that took 96 ms, not 61,
--- at 1,000,000 rows (the API specification's operations note).
+-- state of its version. Only a change counts them, and an archived project
+-- takes none, so it does not read whether the project is archived. The
+-- latest row itself answers whether it counts (EXISTS inside the subquery
+-- that picks it): joining wip_states to the latest rows made PostgreSQL 18.7
+-- choose a plan that took 96 ms, not 61, at 1,000,000 rows (the API
+-- specification's operations note).
 -- name: ProjectWIP :one
 SELECT count(*)::int
   FROM tasks AS t
@@ -142,12 +141,19 @@ SELECT count(*)::int
  WHERE t.project_id = sqlc.arg(project_id) AND c.counted;
 
 -- GlobalWIP counts every task whose latest status row (the row no row
--- follows: UNIQUE (task_id, prev_id)) is in a WIP state of its version.
+-- follows: UNIQUE (task_id, prev_id)) is in a WIP state of its version,
+-- but the tasks of the archived projects (each project's latest change is
+-- an archive).
 -- name: GlobalWIP :one
 SELECT count(*)::int
   FROM task_status AS s
   JOIN wip_states AS w ON w.version_id = s.version_id AND w.state_id = s.state_id
- WHERE NOT EXISTS (SELECT FROM task_status AS n WHERE n.task_id = s.task_id AND n.prev_id = s.id);
+ WHERE NOT EXISTS (SELECT FROM task_status AS n WHERE n.task_id = s.task_id AND n.prev_id = s.id)
+   AND NOT EXISTS (
+     SELECT FROM (SELECT DISTINCT ON (c.project_id) c.project_id, c.change
+                    FROM project_archive_changes AS c ORDER BY c.project_id, c.id DESC) AS a
+       JOIN tasks AS t ON t.project_id = a.project_id
+      WHERE a.change = 'archive' AND t.id = s.task_id);
 
 -- InsertDocuments and the queries below write a call's rows, a statement
 -- per table, from arrays; the arrays of one statement are of one length.

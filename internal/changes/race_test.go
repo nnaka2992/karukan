@@ -41,6 +41,12 @@ type raced struct {
 // race runs a, and b once a holds its transaction open.
 func (e *env) race(t *testing.T, project rules.ID, a, b racer) raced {
 	t.Helper()
+	return e.raceCalls(t, e.racerCall(t, project, a), e.racerCall(t, project, b))
+}
+
+// raceCalls is race of two calls of any kind.
+func (e *env) raceCalls(t *testing.T, callA, callB call.Call) raced {
+	t.Helper()
 	held, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	t.Cleanup(func() { once.Do(func() { close(release) }) })
@@ -48,7 +54,6 @@ func (e *env) race(t *testing.T, project rules.ID, a, b racer) raced {
 	first.Hold = func(context.Context) { close(held); <-release }
 	ra, rb := make(chan call.Response, 1), make(chan call.Response, 1)
 	ctx := context.WithoutCancel(t.Context())
-	callA, callB := e.racerCall(t, project, a), e.racerCall(t, project, b)
 	go func() { ra <- first.Run(ctx, callA) }()
 	select {
 	case <-held:

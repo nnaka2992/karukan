@@ -653,7 +653,7 @@ func TestTheOracleLoads(t *testing.T) {
 	conn := connect(t, Service(t, db))
 	var n int
 	if err := conn.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM violations(NULL)) + (SELECT count(*) FROM link_violations(NULL))
-		+ (SELECT count(*) FROM doc_violations(NULL)) + (SELECT count(*) FROM unreachable_states()) + wip_count_global()`).Scan(&n); err != nil || n != 0 {
+		+ (SELECT count(*) FROM doc_violations(NULL)) + (SELECT count(*) FROM archive_violations(NULL)) + (SELECT count(*) FROM unreachable_states()) + wip_count_global()`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("the oracle: %d, %v", n, err)
 	}
 	f := &fake{T: t}

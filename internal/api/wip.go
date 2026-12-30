@@ -2,12 +2,12 @@ package api
 
 import (
 	"context"
-	"errors"
 	"math"
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/nnaka2992/karukan/internal/changes"
 	"github.com/nnaka2992/karukan/internal/problem"
 	"github.com/nnaka2992/karukan/internal/request"
 	"github.com/nnaka2992/karukan/internal/store"
@@ -17,7 +17,8 @@ import (
 // karukan, exclusive) before its key is looked up, and adds one row, whose
 // id the database makes after the lock: the row with the largest id is the
 // limit now. A limit is never refused for the count it is below; 0 stops
-// new WIP; no call removes a limit.
+// new WIP; no call removes a limit. An archived project takes none (409): an
+// archive takes the WIP lock too, so none commits while a limit is set.
 
 type wipLimitRequest struct {
 	MaxWIP *int64 `json:"max_wip"`
@@ -33,10 +34,10 @@ func (s *Server) setProjectWIPLimit(w http.ResponseWriter, r *http.Request) {
 		limit, content, err := maxWIP(raw)
 		return write{name: "POST /projects/" + project.String() + "/wip-limits", content: content, lock: lockWIP,
 			body: func(ctx context.Context, tx pgx.Tx) (int, any, error) {
-				made, err := queries.InsertProjectWIPLimit(ctx, tx, store.InsertProjectWIPLimitParams{ProjectID: project, MaxWip: limit})
-				if errors.Is(err, pgx.ErrNoRows) {
-					err = problem.NotFound("PROJECT_NOT_FOUND", "project %s is not there", project.String())
+				if err := changes.CheckOpen(ctx, tx, project.Bytes); err != nil {
+					return 0, nil, err
 				}
+				made, err := queries.InsertProjectWIPLimit(ctx, tx, store.InsertProjectWIPLimitParams{ProjectID: project, MaxWip: limit})
 				return http.StatusCreated, created{ID: made}, err
 			}}, err
 	})

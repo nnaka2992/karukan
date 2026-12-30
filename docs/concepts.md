@@ -20,7 +20,7 @@ A workflow is a sequence of versions, and a version never changes. To change a w
 
 ## Projects and tasks
 
-A project groups tasks of any workflows. A task keeps its workflow and its parent for its whole life. Its current version and state are those of its latest status row. Creating a task writes the first row, and each `transition` or `move_version` adds one.
+A project groups tasks of any workflows. A task keeps its workflow and its parent for its whole life. Its current version and state are those of its latest status row. Creating a task writes the first row, and each `transition` or `move_version` adds one. An archived project refuses every write until it is unarchived (PROJECT_ARCHIVED), but reads and searches still work.
 
 A wait records that a task waits for something outside the board. A request can close it once. A dependency exists while the latest change for its pair of tasks is an addition. Dependencies cannot form a cycle (CYCLE), but karukan does not look for cycles through parents and children.
 
@@ -44,4 +44,4 @@ A task is ready when it is in the initial state of its current version, and ever
 
 ## Work in progress
 
-A task is work in progress while its state is a WIP state of its current version. Each project, and the whole installation, can have a WIP limit. The latest setting is in force, and a limit of 0 stops new work. There is no limit until the first setting, and no request removes one. To lift a limit, set a large one. karukan refuses only a request that raises a count above its limit.
+A task is work in progress while its state is a WIP state of its current version and its project is not archived. Each project, and the whole installation, can have a WIP limit. The latest setting is in force, and a limit of 0 stops new work. There is no limit until the first setting, and no request removes one. To lift a limit, set a large one. karukan refuses only a request that raises a count above its limit. Unarchiving a project is never refused for a limit.

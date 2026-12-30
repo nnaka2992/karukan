@@ -43,7 +43,8 @@ func readNames(names ...string) pgx.NamedArgs {
 //
 // p has a document and a WIP limit; t1 has t2 as its child, documents, a
 // status document, a wait closed with documents, an open wait, and a
-// dependency change with a document; t2 has a closed wait.
+// dependency change with a document; t2 has a closed wait. p was archived
+// and unarchived, and q is archived (once more, after an unarchive).
 var readFixture = []string{
 	`INSERT INTO workflows (id) VALUES (@wa), (@wb)`,
 	`INSERT INTO versions (workflow_id, id, initial_state) VALUES (@wa, @va1, @a1), (@wa, @va2, @a1), (@wb, @vb1, @b1)`,
@@ -77,11 +78,13 @@ var readFixture = []string{
 	`INSERT INTO version_documents VALUES (@va2, @doc2)`,
 	`INSERT INTO version_depth_limits VALUES (@va2, 2)`,
 	`INSERT INTO project_wip_limits (project_id, id, max_wip) VALUES (@p, @l1, 9), (@p, @l2, 4)`,
+	`INSERT INTO project_archive_changes (project_id, id, change) VALUES (@p, @h1, 'archive'), (@p, @h2, 'unarchive'),
+	   (@q, @h3, 'archive'), (@q, @h4, 'unarchive'), (@q, @h5, 'archive')`,
 }
 
 var readIDs = readNames("wa", "wb", "a1", "a2", "a3", "b1", "b2", "va1", "va2", "vb1", "p", "q", "r",
 	"t1", "t2", "d1", "d2", "t3", "t4", "t5", "t6", "q1", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11",
-	"c1", "c2", "c3", "c4", "c5", "c6", "c7", "w1", "w2", "w3", "x1", "x2", "schema", "doc1", "doc2", "l1", "l2")
+	"c1", "c2", "c3", "c4", "c5", "c6", "c7", "w1", "w2", "w3", "x1", "x2", "schema", "doc1", "doc2", "l1", "l2", "h1", "h2", "h3", "h4", "h5")
 
 func readID(name string) pgtype.UUID { return readIDs[name].(pgtype.UUID) }
 
@@ -132,14 +135,19 @@ func TestTheProjectReadQueries(t *testing.T) {
 	t.Parallel()
 	ctx, db, q := t.Context(), readDB(t), New()
 	project := must(q.ReadProject(ctx, db, readID("p")))(t)
-	if !slices.Equal(readNamesOf(project.Documents), []string{"doc2"}) {
+	if !slices.Equal(readNamesOf(project.Documents), []string{"doc2"}) || project.Archived {
 		t.Fatalf("ReadProject = %+v", project)
 	}
-	// p counts t1, t2, t3, t5 and t6; all of karukan q1 too.
+	if !must(q.ReadProject(ctx, db, readID("q")))(t).Archived || must(q.ReadProject(ctx, db, readID("r")))(t).Archived {
+		t.Fatal("ReadProject: q is archived, and r has no change")
+	}
+	// p counts t1, t2, t3, t5 and t6; q, archived, does not count q1, and
+	// neither does all of karukan.
 	wip := must(q.ReadProjectWIP(ctx, db, readID("p")))(t)
+	archived := must(q.ReadProjectWIP(ctx, db, readID("q")))(t)
 	global := must(q.ReadGlobalWIP(ctx, db))(t)
-	if wip.Count != 5 || wip.MaxWip.Int32 != 4 || global.Count != 6 || global.MaxWip.Valid {
-		t.Fatalf("ReadProjectWIP = %+v, ReadGlobalWIP = %+v", wip, global)
+	if wip.Count != 5 || wip.MaxWip.Int32 != 4 || archived.Count != 0 || global.Count != 5 || global.MaxWip.Valid {
+		t.Fatalf("ReadProjectWIP = %+v and %+v, ReadGlobalWIP = %+v", wip, archived, global)
 	}
 }
 
@@ -286,7 +294,7 @@ func TestTheReadPlansUseTheirIndexes(t *testing.T) {
 		{readTaskWaits, "(" + task + ", NULL, 11, " + p + ")", nil, true},
 		{readTaskDependencyChanges, "(" + task + ", NULL, 11, " + p + ")", nil, true},
 		{readTaskDocuments, "(" + task + ", NULL, 11, " + p + ")", nil, true},
-		{readProjectWIP, "(" + p + ")", []string{"tasks_project_id_id_idx"}, false},
+		{readProjectWIP, "(" + p + ")", []string{"tasks_project_id_id_idx", "project_archive_changes_pkey"}, false},
 		{readTask, "(" + task + ", " + p + ")", []string{"task_parents_parent_id_idx", "dependency_changes_depends_on_idx"}, false},
 		// A write's lookup: attach_documents names a wait's close by its own id (0005).
 		{waitCloseInProject, "(" + task + ", " + p + ")", []string{"wait_closes_id_key"}, false},

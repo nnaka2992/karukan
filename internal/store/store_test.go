@@ -101,9 +101,6 @@ func TestTheWIPQueries(t *testing.T) {
 		t.Fatalf("the WIP lock: %d, %v", held, err)
 	}
 	limit := must(q.InsertProjectWIPLimit(ctx, tx, InsertProjectWIPLimitParams{ProjectID: project, MaxWip: 3}))(t)
-	if _, err := q.InsertProjectWIPLimit(ctx, tx, InsertProjectWIPLimitParams{ProjectID: id.V7(time.Now()), MaxWip: 3}); !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("a limit for no project: %v", err)
-	}
 	global := must(q.InsertGlobalWIPLimit(ctx, tx, 0))(t)
 	var limits string
 	if err := tx.QueryRow(ctx, `SELECT (SELECT string_agg(id::text || ':' || project_id::text || ':' || max_wip, ',') FROM project_wip_limits) || '/' ||

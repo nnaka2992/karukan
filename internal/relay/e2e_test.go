@@ -15,9 +15,9 @@ import (
 // /mcp/readonly the reads.
 var (
 	toolNames = []string{
-		"apply_changes", "attach_workflow_documents", "create_project", "create_workflow",
+		"apply_changes", "archive_project", "attach_workflow_documents", "create_project", "create_workflow",
 		"get_content_schema", "get_documents", "get_global_wip", "get_project", "get_task", "get_workflow", "list_task_records",
-		"register_content_schema", "register_workflow_version", "search", "set_wip_limit",
+		"register_content_schema", "register_workflow_version", "search", "set_wip_limit", "unarchive_project",
 	}
 	readNames = []string{
 		"get_content_schema", "get_documents", "get_global_wip", "get_project", "get_task", "get_workflow", "list_task_records", "search",

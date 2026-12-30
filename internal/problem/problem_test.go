@@ -171,11 +171,31 @@ func TestAChangedStatusIsA409(t *testing.T) {
 	}
 }
 
+// The 409s of an archived project, and of an archive or an unarchive that
+// changes nothing.
+func TestTheArchive409s(t *testing.T) {
+	for _, c := range []struct {
+		p                        *Problem
+		typ, title, code, detail string
+	}{
+		{Archived("x"), "/problems/project-archived", "The project is archived", "PROJECT_ARCHIVED",
+			"project x is archived and takes no writes; nothing was written, unarchive the project first"},
+		{ArchiveUnchanged("x", true), "/problems/archive-unchanged", "The project's archive state would not change", "PROJECT_ALREADY_ARCHIVED",
+			"project x is already archived; nothing was written"},
+		{ArchiveUnchanged("x", false), "/problems/archive-unchanged", "The project's archive state would not change", "PROJECT_NOT_ARCHIVED",
+			"project x is not archived; nothing was written"},
+	} {
+		if c.p.Status != 409 || c.p.Type != c.typ || c.p.Title != c.title || c.p.Code != c.code || c.p.Detail != c.detail || c.p.Op != nil {
+			t.Errorf("%+v, want %+v", c.p, c)
+		}
+	}
+}
+
 // Responses hold no text but English and what the client sent: every
 // type's title and every fixed detail is ASCII.
 func TestTheTextIsASCII(t *testing.T) {
 	for _, p := range []*Problem{Invalid("C", "x"), Key("C", "x"), NotFound("C", "x"), MethodNotAllowed("GET", "/x"), TooLarge(1),
-		KeyReused(), Rules(nil), Unavailable(), Internal(), SearchTooSlow(time.Second), StatusChanged(0, "t", "s", "l")} {
+		KeyReused(), Rules(nil), Unavailable(), Internal(), SearchTooSlow(time.Second), StatusChanged(0, "t", "s", "l"), Archived("x"), ArchiveUnchanged("x", true), ArchiveUnchanged("x", false)} {
 		for _, text := range []string{p.Type, p.Title, p.Detail, string(p.JSON())} {
 			for _, r := range text {
 				if r > unicode.MaxASCII {

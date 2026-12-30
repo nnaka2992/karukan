@@ -43,6 +43,8 @@ func everyCall(o *office) []struct {
 		{"apply_changes", args{"project_id": o.p, "operations": []any{args{"op": "create_task", "ref": "n", "version": o.v2}}}},
 		{"set_wip_limit", args{"project_id": o.p, "max_wip": 9}},
 		{"set_wip_limit", args{"max_wip": 9}},
+		{"archive_project", args{"project_id": o.p}},
+		{"unarchive_project", args{"project_id": o.p}},
 	}
 	for _, c := range calls {
 		if !slices.Contains(readNames, c.tool) {
@@ -95,8 +97,8 @@ func TestTheToolsReachTheAPI(t *testing.T) {
 	}
 	gatePasses(t, patterns)
 	// The API's routes, as api/openapi.yaml has them: 12 reads, 3
-	// searches and 9 writes.
-	if len(patterns) != 24 {
+	// searches and 11 writes.
+	if len(patterns) != 26 {
 		t.Fatalf("%d routes to reach", len(patterns))
 	}
 }

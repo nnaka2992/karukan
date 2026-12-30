@@ -70,7 +70,7 @@ func (c caller) getDocuments(ctx context.Context, args documentsArgs) (documents
 type noArgs struct{}
 
 type wip struct {
-	Count int64  `json:"count" jsonschema:"How many tasks are in a state that their current version counts as WIP."`
+	Count int64  `json:"count" jsonschema:"How many tasks are in a state that their current version counts as WIP; an archived project's tasks do not count."`
 	Limit *int64 `json:"limit" jsonschema:"The WIP limit, or null when there is none."`
 }
 
@@ -89,6 +89,7 @@ type projectArgs struct {
 type project struct {
 	ID        string   `json:"id"`
 	Documents []string `json:"documents" jsonschema:"The project's documents, by id."`
+	Archived  bool     `json:"archived" jsonschema:"Whether the project is archived: it then takes no writes, and none of its tasks counts as WIP."`
 	WIP       wip      `json:"wip" jsonschema:"The project's WIP and its limit."`
 }
 

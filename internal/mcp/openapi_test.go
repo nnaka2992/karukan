@@ -348,7 +348,7 @@ func TestTheExamplesAreValidArguments(t *testing.T) {
 			checked++
 		}
 	}
-	if checked != 9 {
+	if checked != 11 {
 		t.Fatalf("%d examples", checked)
 	}
 }
@@ -398,6 +398,8 @@ func TestTheWriteArguments(t *testing.T) {
 		"attach_workflow_documents": {"idempotency_key", "workflow_id", "version_id", "documents"},
 		"create_project":            {"idempotency_key", "documents"},
 		"apply_changes":             {"idempotency_key", "project_id", "documents", "operations"},
+		"archive_project":           {"idempotency_key", "project_id"},
+		"unarchive_project":         {"idempotency_key", "project_id"},
 		"set_wip_limit":             {"idempotency_key", "project_id", "max_wip"},
 	}
 	s := must(readSpec(apispec.OpenAPI))

@@ -14,6 +14,11 @@ func (s *Service) Lock(c *Changes) func(context.Context, pgx.Tx) error {
 	return func(ctx context.Context, tx pgx.Tx) error { return s.lock(ctx, tx, s, c) }
 }
 
+// projectKey is a project's lock key: negative, apart from the tasks'.
+func (s *Service) projectKey(project rules.ID) int64 {
+	return -s.key(project) - 1
+}
+
 // takeLocks takes c's locks. The project's comes first: exclusive when an
 // op adds or removes a dependency, and then no other call of the project
 // runs, so no task's lock is needed. Under a shared one, the dependencies
@@ -23,7 +28,7 @@ func (s *Service) Lock(c *Changes) func(context.Context, pgx.Tx) error {
 // statement each, smallest first: two calls take their common keys in one
 // order, so they never wait for each other in a cycle.
 func takeLocks(ctx context.Context, tx pgx.Tx, s *Service, c *Changes) error {
-	project := -s.key(c.project) - 1
+	project := s.projectKey(c.project)
 	if c.exclusive {
 		return queries.LockExclusive(ctx, tx, project)
 	}
